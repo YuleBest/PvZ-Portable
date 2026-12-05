@@ -1,0 +1,463 @@
+/*
+ * Web 控制面板：HTTP 服务线程实现。
+ *
+ * 仅使用 POSIX socket（Linux / macOS / BSD）。Windows 与 Emscripten 下
+ * Start() 直接返回 false，不影响其他平台构建。
+ */
+
+#include "WebControl.h"
+
+#include "../LawnApp.h"
+#include "../Lawn/Board.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(__EMSCRIPTEN__) || defined(_WIN32)
+#define PVZP_WEBCONTROL_DISABLED 1
+#else
+#define PVZP_WEBCONTROL_DISABLED 0
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+WebControlServer* gWebControl = nullptr;
+
+namespace
+{
+	constexpr int		kMaxRequestBytes = 8192;
+	constexpr int		kPollTimeoutMs = 200;
+
+	// 从查询串里取整型参数值，例如 "?speed=8&auto=1"
+	bool FindIntParam(const std::string& theQuery, const char* theName, int& theOut)
+	{
+		std::string aKey = std::string(theName) + "=";
+		size_t aPos = theQuery.find(aKey);
+		if (aPos == std::string::npos)
+			return false;
+
+		aPos += aKey.size();
+		int aValue = 0;
+		bool aAny = false;
+		while (aPos < theQuery.size() && theQuery[aPos] >= '0' && theQuery[aPos] <= '9')
+		{
+			aValue = aValue * 10 + (theQuery[aPos] - '0');
+			aAny = true;
+			aPos++;
+		}
+		if (!aAny)
+			return false;
+
+		theOut = aValue;
+		return true;
+	}
+}
+
+WebControlServer::~WebControlServer()
+{
+	Stop();
+}
+
+bool WebControlServer::Start(LawnApp* theApp, const std::string& theBindAddress, int thePort, std::string& theError)
+{
+#if PVZP_WEBCONTROL_DISABLED
+	(void)theApp;
+	(void)theBindAddress;
+	(void)thePort;
+	theError = "web control is not supported on this platform";
+	return false;
+#else
+	if (mRunning.load())
+	{
+		theError = "already running";
+		return false;
+	}
+
+	mApp = theApp;
+	mPort = thePort;
+
+	mListenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+	if (mListenFd < 0)
+	{
+		theError = std::string("socket() failed: ") + std::strerror(errno);
+		return false;
+	}
+
+	int aReuse = 1;
+	::setsockopt(mListenFd, SOL_SOCKET, SO_REUSEADDR, &aReuse, sizeof(aReuse));
+
+	sockaddr_in aAddr{};
+	aAddr.sin_family = AF_INET;
+	aAddr.sin_port = htons(static_cast<uint16_t>(thePort));
+	if (::inet_pton(AF_INET, theBindAddress.c_str(), &aAddr.sin_addr) != 1)
+	{
+		theError = "invalid bind address: " + theBindAddress;
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	if (::bind(mListenFd, reinterpret_cast<sockaddr*>(&aAddr), sizeof(aAddr)) < 0)
+	{
+		theError = std::string("bind() failed on port ") + std::to_string(thePort) + ": " + std::strerror(errno);
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	if (::listen(mListenFd, 8) < 0)
+	{
+		theError = std::string("listen() failed: ") + std::strerror(errno);
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	mStopRequested.store(false);
+	mRunning.store(true);
+	mThread = std::thread(&WebControlServer::ServerLoop, this);
+	return true;
+#endif
+}
+
+void WebControlServer::Stop()
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	if (!mRunning.load() && mListenFd < 0)
+		return;
+
+	mStopRequested.store(true);
+	mRunning.store(false);
+
+	if (mThread.joinable())
+		mThread.join();
+
+	if (mListenFd >= 0)
+	{
+		::close(mListenFd);
+		mListenFd = -1;
+	}
+#endif
+}
+
+void WebControlServer::ServerLoop()
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	while (!mStopRequested.load())
+	{
+		pollfd aPfd{};
+		aPfd.fd = mListenFd;
+		aPfd.events = POLLIN;
+
+		int aReady = ::poll(&aPfd, 1, kPollTimeoutMs);
+		if (aReady < 0)
+		{
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (aReady == 0)
+			continue;
+
+		sockaddr_in aClientAddr{};
+		socklen_t aClientLen = sizeof(aClientAddr);
+		int aClientFd = ::accept(mListenFd, reinterpret_cast<sockaddr*>(&aClientAddr), &aClientLen);
+		if (aClientFd < 0)
+			continue;
+
+		HandleClient(aClientFd);
+		::close(aClientFd);
+	}
+#endif
+}
+
+void WebControlServer::HandleClient(int theSocketFd)
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	std::string aRequest;
+	char aBuffer[2048];
+	while (aRequest.size() < kMaxRequestBytes)
+	{
+		ssize_t aRead = ::recv(theSocketFd, aBuffer, sizeof(aBuffer), 0);
+		if (aRead <= 0)
+			break;
+		aRequest.append(aBuffer, static_cast<size_t>(aRead));
+		if (aRequest.find("\r\n\r\n") != std::string::npos)
+			break;
+	}
+
+	if (aRequest.empty())
+		return;
+
+	// 解析 "GET /path?query HTTP/1.1"
+	size_t aSpace = aRequest.find(' ');
+	if (aSpace == std::string::npos)
+		return;
+	size_t aSecondSpace = aRequest.find(' ', aSpace + 1);
+	if (aSecondSpace == std::string::npos)
+		return;
+
+	std::string aTarget = aRequest.substr(aSpace + 1, aSecondSpace - aSpace - 1);
+	std::string aPath = aTarget;
+	std::string aQuery;
+	size_t aQuestion = aTarget.find('?');
+	if (aQuestion != std::string::npos)
+	{
+		aPath = aTarget.substr(0, aQuestion);
+		aQuery = aTarget.substr(aQuestion + 1);
+	}
+
+	std::string aResponse;
+
+	if (aPath == "/" || aPath == "/index.html")
+	{
+		aResponse = BuildResponse(200, "OK", "text/html; charset=utf-8", BuildIndexHtml());
+	}
+	else if (aPath == "/api/state")
+	{
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", BuildStateJson());
+	}
+	else if (aPath == "/api/set")
+	{
+		int aValue = 0;
+		if (FindIntParam(aQuery, "speed", aValue))
+			mPendingSpeed.store(aValue < 1 ? 1 : (aValue > 32 ? 32 : aValue));
+		if (FindIntParam(aQuery, "auto", aValue))
+			mPendingAutoSun.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "bars", aValue))
+			mPendingHealthBars.store(aValue ? 1 : 0);
+
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
+	}
+	else
+	{
+		aResponse = BuildResponse(404, "Not Found", "text/plain; charset=utf-8", "not found");
+	}
+
+	::send(theSocketFd, aResponse.data(), aResponse.size(), MSG_NOSIGNAL);
+#else
+	(void)theSocketFd;
+#endif
+}
+
+std::string WebControlServer::BuildStateJson() const
+{
+	std::string aJson = "{";
+	aJson += "\"sun\":" + std::to_string(mState.mSunMoney.load());
+	aJson += ",\"level\":" + std::to_string(mState.mLevel.load());
+	aJson += ",\"wave\":" + std::to_string(mState.mCurrentWave.load());
+	aJson += ",\"waves\":" + std::to_string(mState.mNumWaves.load());
+	aJson += ",\"zombies\":" + std::to_string(mState.mZombieCount.load());
+	aJson += ",\"plants\":" + std::to_string(mState.mPlantCount.load());
+	aJson += ",\"mode\":" + std::to_string(mState.mGameMode.load());
+	aJson += ",\"scene\":" + std::to_string(mState.mGameScene.load());
+	aJson += ",\"paused\":" + std::string(mState.mPaused.load() ? "true" : "false");
+	aJson += ",\"hasBoard\":" + std::string(mState.mHasBoard.load() ? "true" : "false");
+	aJson += ",\"autoSun\":" + std::string(mAutoCollectSun.load() ? "true" : "false");
+	aJson += ",\"healthBars\":" + std::string(mShowHealthBars.load() ? "true" : "false");
+	aJson += ",\"speed\":" + std::to_string(mGameSpeed.load());
+	aJson += "}";
+	return aJson;
+}
+
+std::string WebControlServer::BuildResponse(int theStatus, const char* theStatusText,
+	const std::string& theContentType, const std::string& theBody) const
+{
+	std::string aResponse = "HTTP/1.1 " + std::to_string(theStatus) + " " + theStatusText + "\r\n";
+	aResponse += "Content-Type: " + theContentType + "\r\n";
+	aResponse += "Content-Length: " + std::to_string(theBody.size()) + "\r\n";
+	aResponse += "Cache-Control: no-store\r\n";
+	aResponse += "Connection: close\r\n";
+	aResponse += "\r\n";
+	aResponse += theBody;
+	return aResponse;
+}
+
+std::string WebControlServer::BuildIndexHtml() const
+{
+	return R"HTML(<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PvZ 控制面板</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:#1a1d23;color:#e6e8eb}
+h1{font-size:18px;margin:0 0 14px}
+.card{background:#242830;border:1px solid #333844;border-radius:10px;padding:14px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 10px;color:#9aa3af;font-weight:600;letter-spacing:.04em}
+.stat{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #2d323c}
+.stat:last-child{border-bottom:0}
+.stat span:first-child{color:#9aa3af}
+.stat span:last-child{font-variant-numeric:tabular-nums;font-weight:600}
+.row{display:flex;align-items:center;justify-content:space-between;padding:8px 0}
+.switch{position:relative;width:46px;height:26px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.slider{position:absolute;inset:0;background:#3a404c;border-radius:26px;cursor:pointer;transition:.15s}
+.slider:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;
+  background:#fff;border-radius:50%;transition:.15s}
+input:checked+.slider{background:#4caf50}
+input:checked+.slider:before{transform:translateX(20px)}
+input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
+.speed-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.hint{color:#7a828e;font-size:12px;margin-top:8px}
+.off{color:#e05252}
+</style>
+</head>
+<body>
+<h1>植物大战僵尸 · 控制面板</h1>
+
+<div class="card">
+  <h2>游戏状态</h2>
+  <div class="stat"><span>阳光</span><span id="sun">-</span></div>
+  <div class="stat"><span>关卡</span><span id="level">-</span></div>
+  <div class="stat"><span>波次</span><span id="wave">-</span></div>
+  <div class="stat"><span>僵尸</span><span id="zombies">-</span></div>
+  <div class="stat"><span>植物</span><span id="plants">-</span></div>
+  <div class="stat"><span>状态</span><span id="scene">-</span></div>
+</div>
+
+<div class="card">
+  <h2>作弊功能</h2>
+  <div class="row">
+    <span>自动捡阳光</span>
+    <label class="switch"><input type="checkbox" id="auto"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>显示血条</span>
+    <label class="switch"><input type="checkbox" id="bars"><span class="slider"></span></label>
+  </div>
+  <div class="row" style="display:block">
+    <div style="display:flex;justify-content:space-between;align-items:baseline">
+      <span>倍速</span><span class="speed-val"><span id="speedVal">1</span>x</span>
+    </div>
+    <input type="range" id="speed" min="1" max="32" step="1" value="1">
+    <div class="hint">键盘 F1 / F2 / F3 仍然可用</div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SCENES = {0:'加载中',1:'主菜单',2:'关卡开场',3:'游戏中',4:'僵尸胜利',5:'结算',6:'制作人员',7:'挑战'};
+
+async function set(params){
+  try { await fetch('/api/set?' + params); } catch(e) {}
+}
+function pushAuto(){ set('auto=' + ($('auto').checked ? 1 : 0)); }
+function pushBars(){ set('bars=' + ($('bars').checked ? 1 : 0)); }
+function pushSpeed(){ set('speed=' + $('speed').value); }
+
+$('auto').addEventListener('change', pushAuto);
+$('bars').addEventListener('change', pushBars);
+$('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
+$('speed').addEventListener('change', pushSpeed);
+
+async function poll(){
+  try {
+    const r = await fetch('/api/state');
+    const s = await r.json();
+    $('sun').textContent = s.sun;
+    $('level').textContent = s.hasBoard ? s.level : '-';
+    $('wave').textContent = s.hasBoard ? (s.wave + ' / ' + s.waves) : '-';
+    $('zombies').textContent = s.zombies;
+    $('plants').textContent = s.plants;
+    $('scene').textContent = s.paused ? '已暂停' : (SCENES[s.scene] || ('场景 ' + s.scene));
+    if (document.activeElement !== $('auto'))   $('auto').checked = s.autoSun;
+    if (document.activeElement !== $('bars'))   $('bars').checked = s.healthBars;
+    if (document.activeElement !== $('speed')) {
+      $('speed').value = s.speed;
+      $('speedVal').textContent = s.speed;
+    }
+  } catch(e) {
+    $('scene').innerHTML = '<span class="off">连接断开</span>';
+  }
+}
+setInterval(poll, 500);
+poll();
+</script>
+</body>
+</html>
+)HTML";
+}
+
+void WebControlServer::PollCommands()
+{
+	// 仅主线程调用：把网页请求落到游戏状态上
+	int aSpeed = mPendingSpeed.exchange(-1);
+	if (aSpeed >= 1 && mApp)
+	{
+		mApp->mGameSpeed = aSpeed;
+		mGameSpeed.store(aSpeed);
+	}
+
+	int aAuto = mPendingAutoSun.exchange(-1);
+	if (aAuto >= 0 && mApp)
+	{
+		mApp->mAutoCollectSun = (aAuto != 0);
+		mAutoCollectSun.store(mApp->mAutoCollectSun);
+	}
+
+	int aBars = mPendingHealthBars.exchange(-1);
+	if (aBars >= 0 && mApp)
+	{
+		mApp->mShowHealthBars = (aBars != 0);
+		mShowHealthBars.store(mApp->mShowHealthBars);
+	}
+
+	// 同步键盘改动的状态回网页
+	if (mApp)
+	{
+		if (mAutoCollectSun.load() != mApp->mAutoCollectSun)
+			mAutoCollectSun.store(mApp->mAutoCollectSun);
+		if (mShowHealthBars.load() != mApp->mShowHealthBars)
+			mShowHealthBars.store(mApp->mShowHealthBars);
+		if (mGameSpeed.load() != mApp->mGameSpeed)
+			mGameSpeed.store(mApp->mGameSpeed);
+	}
+}
+
+void WebControlServer::PublishState()
+{
+	// 仅主线程调用：把游戏状态写进原子量供网页读取
+	if (!mApp)
+		return;
+
+	mState.mGameMode.store(static_cast<int>(mApp->mGameMode));
+	mState.mGameScene.store(static_cast<int>(mApp->mGameScene));
+
+	Board* aBoard = mApp->mBoard;
+	mState.mHasBoard.store(aBoard != nullptr);
+	if (!aBoard)
+		return;
+
+	mState.mSunMoney.store(aBoard->mSunMoney);
+	mState.mLevel.store(aBoard->mLevel);
+	mState.mCurrentWave.store(aBoard->mCurrentWave);
+	mState.mNumWaves.store(aBoard->mNumWaves);
+	mState.mPaused.store(aBoard->mPaused);
+
+	int aZombies = 0;
+	for (Zombie* aZombie : aBoard->mZombies)
+	{
+		if (!aZombie->mDead && !aZombie->IsDeadOrDying())
+			aZombies++;
+	}
+	mState.mZombieCount.store(aZombies);
+
+	int aPlants = 0;
+	for (Plant* aPlant : aBoard->mPlants)
+	{
+		if (!aPlant->mDead)
+			aPlants++;
+	}
+	mState.mPlantCount.store(aPlants);
+}

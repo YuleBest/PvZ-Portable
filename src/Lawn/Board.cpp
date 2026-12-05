@@ -7488,6 +7488,7 @@ void Board::DrawUITop(Graphics* g)
 	mToolTip->Draw(g);
 	DrawDebugText(g);
 	DrawDebugObjectRects(g);
+	DrawHealthBars(g);
 }
 
 void Board::Draw(Graphics* g)
@@ -7520,7 +7521,6 @@ void Board::Draw(Graphics* g)
 
 	mDrawCount++;
 	DrawGameObjects(g);
-	DrawHealthBars(g);
 }
 
 void Board::DrawHealthBars(Graphics* g)

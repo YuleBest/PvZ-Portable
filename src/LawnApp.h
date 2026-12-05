@@ -99,6 +99,10 @@ public:
 	bool							mAutoCollectSun;		// 自动捡阳光
 	bool							mShowHealthBars;		// 显示僵尸/植物血条
 	int								mGameSpeed;				// 倍速，1-32
+	// --- 网页控制面板 ---
+	bool							mWebControlEnabled;
+	std::string						mWebControlBind;
+	int								mWebControlPort;
 	std::unique_ptr<PoolEffect>		mPoolEffect;
 	std::unique_ptr<ZenGarden>		mZenGarden;
 	std::unique_ptr<EffectSystem>	mEffectSystem;
