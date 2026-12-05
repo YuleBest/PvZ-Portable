@@ -99,6 +99,10 @@ public:
 	bool							mAutoCollectSun;		// 自动捡阳光
 	bool							mShowHealthBars;		// 显示僵尸/植物血条
 	int								mGameSpeed;				// 倍速，1-32
+	bool							mShowProjectileDamage;	// 显示飞行中子弹的伤害
+	bool							mShowDamageText;		// 子弹命中时飘出伤害数字
+	bool							mShowCooldown;			// 显示植物种植冷却
+	bool							mInfiniteSun;			// 无限阳光
 	// --- 网页控制面板 ---
 	bool							mWebControlEnabled;
 	std::string						mWebControlBind;

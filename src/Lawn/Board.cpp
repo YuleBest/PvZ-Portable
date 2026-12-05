@@ -5634,6 +5634,7 @@ void Board::SetTutorialState(TutorialState theTutorialState)
 void Board::UpdateGame()
 {
 	UpdateGameObjects();
+	UpdateDamageTexts();
 	if (StageHasFog() && mFogBlownCountDown > 0)
 	{
 		float aMaxFogOffset = 1065.0f - LeftFogColumn() * 80.0f;
@@ -5655,6 +5656,11 @@ void Board::UpdateGame()
 		return;
 
 	mMainCounter++;
+
+	// 无限阳光：每帧补满到原生上限 9990（UI 按 4 位设计，不会溢出）
+	if (mApp->mInfiniteSun)
+		mSunMoney = 9990;
+
 	UpdateSunSpawning();
 	UpdateZombieSpawning();
 	UpdateIce();
@@ -7489,6 +7495,8 @@ void Board::DrawUITop(Graphics* g)
 	DrawDebugText(g);
 	DrawDebugObjectRects(g);
 	DrawHealthBars(g);
+	DrawProjectileDamage(g);
+	DrawDamageTexts(g);
 }
 
 void Board::Draw(Graphics* g)
@@ -7531,8 +7539,8 @@ void Board::DrawHealthBars(Graphics* g)
 	const int aBarWidth = 46;
 	const int aBarHeight = 5;
 
-	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色
-	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction)
+	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色；上方显示「当前/最大」数值
+	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction, int theHealth, int theMaxHealth)
 	{
 		float aClamped = std::clamp(theFraction, 0.0f, 1.0f);
 		int aLeft = theCenterX - aBarWidth / 2;
@@ -7544,6 +7552,30 @@ void Board::DrawHealthBars(Graphics* g)
 		int aGreen = aClamped > 0.5f ? 255 : static_cast<int>(aClamped * 2.0f * 255.0f);
 		g->SetColor(Color(aRed, aGreen, 0));
 		g->FillRect(aLeft, theTopY, static_cast<int>(aBarWidth * aClamped), aBarHeight);
+
+		// 数值文字：先画黑色描边再画白字，保证在任何背景上都清晰
+		if (Sexy::FONT_PICO129)
+		{
+			std::string aText = std::format("{}", theHealth);
+			// 血量按「当前/最大」显示，数值过大时只显示当前值以免遮挡
+			if (theMaxHealth > 0 && theMaxHealth < 10000)
+				aText = std::format("{}/{}", theHealth, theMaxHealth);
+
+			int aTextX = theCenterX;
+			int aTextY = theTopY - 13;
+			for (int aDx = -1; aDx <= 1; aDx++)
+			{
+				for (int aDy = -1; aDy <= 1; aDy++)
+				{
+					if (aDx == 0 && aDy == 0)
+						continue;
+					PvzpDrawString(g, aText, aTextX + aDx, aTextY + aDy, Sexy::FONT_PICO129,
+						Color(0, 0, 0, 220), DrawStringJustification::DS_ALIGN_CENTER);
+				}
+			}
+			PvzpDrawString(g, aText, aTextX, aTextY, Sexy::FONT_PICO129,
+				Color(255, 255, 255), DrawStringJustification::DS_ALIGN_CENTER);
+		}
 	};
 
 	for (Plant* aPlant : mPlants)
@@ -7557,7 +7589,8 @@ void Board::DrawHealthBars(Graphics* g)
 		// 花盆/莲叶等有视觉高度偏移，用它让血条贴近精灵顶部
 		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aPlant->mSeedType, aPlant->mPlantCol, aPlant->mRow);
 		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY + static_cast<int>(aOffsetY) - 8,
-			static_cast<float>(aPlant->mPlantHealth) / static_cast<float>(aPlant->mPlantMaxHealth));
+			static_cast<float>(aPlant->mPlantHealth) / static_cast<float>(aPlant->mPlantMaxHealth),
+			aPlant->mPlantHealth, aPlant->mPlantMaxHealth);
 	}
 
 	for (Zombie* aZombie : mZombies)
@@ -7578,7 +7611,101 @@ void Board::DrawHealthBars(Graphics* g)
 		if (aTotalMaxHealth <= 0)
 			continue;
 		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
-			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth));
+			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth),
+			aTotalHealth, aTotalMaxHealth);
+	}
+}
+
+// 带黑色描边的文字：先画 8 邻域黑字再画中心彩色字，保证任何背景上都可读
+static void PvzpDrawOutlinedString(Graphics* g, std::string_view theText, int theX, int theY,
+	_Font* theFont, const Color& theColor)
+{
+	if (!theFont)
+		return;
+
+	for (int aDx = -1; aDx <= 1; aDx++)
+	{
+		for (int aDy = -1; aDy <= 1; aDy++)
+		{
+			if (aDx == 0 && aDy == 0)
+				continue;
+			PvzpDrawString(g, theText, theX + aDx, theY + aDy, theFont,
+				Color(0, 0, 0, 220), DrawStringJustification::DS_ALIGN_CENTER);
+		}
+	}
+	PvzpDrawString(g, theText, theX, theY, theFont, theColor, DrawStringJustification::DS_ALIGN_CENTER);
+}
+
+void Board::DrawProjectileDamage(Graphics* g)
+{
+	if (!mApp->mShowProjectileDamage || !Sexy::FONT_PICO129)
+		return;
+
+	for (Projectile* aProjectile : mProjectiles)
+	{
+		if (aProjectile->mDead)
+			continue;
+
+		const ProjectileDefinition& aDef = aProjectile->GetProjectileDef();
+		if (aDef.mDamage <= 0)
+			continue;
+
+		// 子弹中心上方；mPosZ 是抛射高度
+		int aCenterX = static_cast<int>(aProjectile->mPosX) + aProjectile->mWidth / 2;
+		int aTopY = static_cast<int>(aProjectile->mPosY + aProjectile->mPosZ) - 4;
+		PvzpDrawOutlinedString(g, std::format("{}", aDef.mDamage), aCenterX, aTopY,
+			Sexy::FONT_PICO129, Color(255, 235, 80));
+	}
+}
+
+void Board::AddDamageText(float theX, float theY, int theAmount)
+{
+	if (theAmount <= 0 || !mApp->mShowDamageText)
+		return;
+
+	// 限制同时存在的飘字数量，避免高倍速下大量子弹命中时堆积
+	if (mDamageTexts.size() >= 48)
+		return;
+
+	DamageText aText;
+	aText.mX = theX;
+	aText.mY = theY;
+	aText.mAmount = theAmount;
+	aText.mAge = 0;
+	aText.mLife = 40;		// 约 0.4 秒（100 tick/秒）
+	mDamageTexts.push_back(aText);
+}
+
+void Board::UpdateDamageTexts()
+{
+	for (size_t i = 0; i < mDamageTexts.size();)
+	{
+		mDamageTexts[i].mAge++;
+		// 向上飘动
+		mDamageTexts[i].mY -= 0.9f;
+		if (mDamageTexts[i].mAge >= mDamageTexts[i].mLife)
+			mDamageTexts.erase(mDamageTexts.begin() + i);
+		else
+			i++;
+	}
+}
+
+void Board::DrawDamageTexts(Graphics* g)
+{
+	if (!Sexy::FONT_PICO129)
+		return;
+
+	for (const DamageText& aText : mDamageTexts)
+	{
+		// 后半段逐渐淡出
+		float aFade = 1.0f - static_cast<float>(aText.mAge) / static_cast<float>(aText.mLife);
+		int aAlpha = static_cast<int>(std::clamp(aFade * 2.0f, 0.0f, 1.0f) * 255.0f);
+		if (aAlpha <= 0)
+			continue;
+
+		PvzpDrawOutlinedString(g, std::format("-{}", aText.mAmount),
+			static_cast<int>(aText.mX), static_cast<int>(aText.mY),
+			Sexy::FONT_PICO129, Color(255, 90, 90, aAlpha));
 	}
 }
 
@@ -7762,6 +7889,30 @@ void Board::KeyDown(KeyCode theKey)
 		// 循环：1x → 2x → 4x → 8x → 16x → 32x → 1x
 		mApp->mGameSpeed = mApp->mGameSpeed >= 32 ? 1 : std::min(mApp->mGameSpeed * 2, 32);
 		PvzpLogLn("Game speed: {}x", mApp->mGameSpeed);
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F4)
+	{
+		mApp->mShowProjectileDamage = !mApp->mShowProjectileDamage;
+		PvzpLogLn("Projectile damage: {}", mApp->mShowProjectileDamage ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F5)
+	{
+		mApp->mShowDamageText = !mApp->mShowDamageText;
+		PvzpLogLn("Damage text: {}", mApp->mShowDamageText ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F6)
+	{
+		mApp->mShowCooldown = !mApp->mShowCooldown;
+		PvzpLogLn("Seed cooldown: {}", mApp->mShowCooldown ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F7)
+	{
+		mApp->mInfiniteSun = !mApp->mInfiniteSun;
+		PvzpLogLn("Infinite sun: {}", mApp->mInfiniteSun ? "ON" : "OFF");
 		return;
 	}
 
@@ -8606,6 +8757,12 @@ int Board::CountCoinsBeingCollected()
 
 bool Board::TakeSunMoney(int theAmount)
 {
+	if (mApp->mInfiniteSun)
+	{
+		// 无限阳光：允许购买但不扣款
+		return true;
+	}
+
 	if (CanTakeSunMoney(theAmount))
 	{
 		mSunMoney -= theAmount;
@@ -8619,6 +8776,9 @@ bool Board::TakeSunMoney(int theAmount)
 
 bool Board::CanTakeSunMoney(int theAmount)
 {
+	if (mApp->mInfiniteSun)
+		return true;
+
 	return theAmount <= mSunMoney + CountSunBeingCollected();
 }
 

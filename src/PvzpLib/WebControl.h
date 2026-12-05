@@ -77,11 +77,19 @@ private:
 	std::atomic<int>		mPendingSpeed{-1};		// -1 表示无请求
 	std::atomic<int>		mPendingAutoSun{-1};		// -1 无请求，0 关，1 开
 	std::atomic<int>		mPendingHealthBars{-1};	// -1 无请求，0 关，1 开
+	std::atomic<int>		mPendingProjDamage{-1};
+	std::atomic<int>		mPendingDamageText{-1};
+	std::atomic<int>		mPendingCooldown{-1};
+	std::atomic<int>		mPendingInfiniteSun{-1};
 
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
 	std::atomic<bool>	mShowHealthBars{false};
 	std::atomic<int>		mGameSpeed{1};
+	std::atomic<bool>	mShowProjectileDamage{false};
+	std::atomic<bool>	mShowDamageText{false};
+	std::atomic<bool>	mShowCooldown{false};
+	std::atomic<bool>	mInfiniteSun{false};
 };
 
 extern WebControlServer* gWebControl;

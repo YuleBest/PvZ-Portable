@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "../ConstEnums.h"
 #include "../PvzpLib/DataArray.h"
@@ -134,6 +135,16 @@ public:
 	DataArray<Coin>					mCoins;
 	DataArray<LawnMower>			mLawnMowers;
 	DataArray<GridItem>				mGridItems;
+	// 伤害飘字（子弹命中时弹出，向上飘并淡出）
+	struct DamageText
+	{
+		float					mX;
+		float					mY;
+		int						mAmount;
+		int						mAge;		// 已存活 tick 数
+		int						mLife;		// 总寿命 tick 数
+	};
+	std::vector<DamageText>			mDamageTexts;
 	std::unique_ptr<CursorObject>		mCursorObject;
 	std::unique_ptr<CursorPreview>		mCursorPreview;
 	std::unique_ptr<MessageWidget>		mAdvice;
@@ -354,6 +365,10 @@ public:
 	Zombie*				ZombieTryToGet(ZombieID theZombieID);
 	void							DrawDebugObjectRects(Graphics* g);
 	void							DrawHealthBars(Graphics* g);
+	void							DrawProjectileDamage(Graphics* g);
+	void							DrawDamageTexts(Graphics* g);
+	void							UpdateDamageTexts();
+	void							AddDamageText(float theX, float theY, int theAmount);
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

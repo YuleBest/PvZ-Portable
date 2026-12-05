@@ -158,6 +158,10 @@ LawnApp::LawnApp()
 	mAutoCollectSun = false;
 	mShowHealthBars = false;
 	mGameSpeed = 1;
+	mShowProjectileDamage = false;
+	mShowDamageText = false;
+	mShowCooldown = false;
+	mInfiniteSun = false;
 	mWebControlEnabled = false;
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;

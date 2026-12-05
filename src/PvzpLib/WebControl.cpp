@@ -239,6 +239,14 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingAutoSun.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "bars", aValue))
 			mPendingHealthBars.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "proj", aValue))
+			mPendingProjDamage.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "dmgtext", aValue))
+			mPendingDamageText.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "cooldown", aValue))
+			mPendingCooldown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "infsun", aValue))
+			mPendingInfiniteSun.store(aValue ? 1 : 0);
 
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 	}
@@ -274,6 +282,10 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"autoSun\":" + std::string(mAutoCollectSun.load() ? "true" : "false");
 	aJson += ",\"healthBars\":" + std::string(mShowHealthBars.load() ? "true" : "false");
 	aJson += ",\"speed\":" + std::to_string(mGameSpeed.load());
+	aJson += ",\"projDamage\":" + std::string(mShowProjectileDamage.load() ? "true" : "false");
+	aJson += ",\"damageText\":" + std::string(mShowDamageText.load() ? "true" : "false");
+	aJson += ",\"cooldown\":" + std::string(mShowCooldown.load() ? "true" : "false");
+	aJson += ",\"infiniteSun\":" + std::string(mInfiniteSun.load() ? "true" : "false");
 	aJson += "}";
 	return aJson;
 }
@@ -348,12 +360,28 @@ input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
     <span>显示血条</span>
     <label class="switch"><input type="checkbox" id="bars"><span class="slider"></span></label>
   </div>
+  <div class="row">
+    <span>子弹伤害值</span>
+    <label class="switch"><input type="checkbox" id="proj"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>伤害飘字</span>
+    <label class="switch"><input type="checkbox" id="dmgtext"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>种植冷却</span>
+    <label class="switch"><input type="checkbox" id="cooldown"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>无限阳光</span>
+    <label class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></label>
+  </div>
   <div class="row" style="display:block">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
       <span>倍速</span><span class="speed-val"><span id="speedVal">1</span>x</span>
     </div>
     <input type="range" id="speed" min="1" max="32" step="1" value="1">
-    <div class="hint">键盘 F1 / F2 / F3 仍然可用</div>
+    <div class="hint">键盘 F1 / F2 / F3 / F4 / F5 / F6 / F7 仍然可用</div>
   </div>
 </div>
 
@@ -366,10 +394,18 @@ async function set(params){
 }
 function pushAuto(){ set('auto=' + ($('auto').checked ? 1 : 0)); }
 function pushBars(){ set('bars=' + ($('bars').checked ? 1 : 0)); }
+function pushProj(){ set('proj=' + ($('proj').checked ? 1 : 0)); }
+function pushDmgText(){ set('dmgtext=' + ($('dmgtext').checked ? 1 : 0)); }
+function pushCooldown(){ set('cooldown=' + ($('cooldown').checked ? 1 : 0)); }
+function pushInfSun(){ set('infsun=' + ($('infsun').checked ? 1 : 0)); }
 function pushSpeed(){ set('speed=' + $('speed').value); }
 
 $('auto').addEventListener('change', pushAuto);
 $('bars').addEventListener('change', pushBars);
+$('proj').addEventListener('change', pushProj);
+$('dmgtext').addEventListener('change', pushDmgText);
+$('cooldown').addEventListener('change', pushCooldown);
+$('infsun').addEventListener('change', pushInfSun);
 $('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
 $('speed').addEventListener('change', pushSpeed);
 
@@ -385,6 +421,10 @@ async function poll(){
     $('scene').textContent = s.paused ? '已暂停' : (SCENES[s.scene] || ('场景 ' + s.scene));
     if (document.activeElement !== $('auto'))   $('auto').checked = s.autoSun;
     if (document.activeElement !== $('bars'))   $('bars').checked = s.healthBars;
+    if (document.activeElement !== $('proj'))   $('proj').checked = s.projDamage;
+    if (document.activeElement !== $('dmgtext')) $('dmgtext').checked = s.damageText;
+    if (document.activeElement !== $('cooldown')) $('cooldown').checked = s.cooldown;
+    if (document.activeElement !== $('infsun')) $('infsun').checked = s.infiniteSun;
     if (document.activeElement !== $('speed')) {
       $('speed').value = s.speed;
       $('speedVal').textContent = s.speed;
@@ -425,6 +465,34 @@ void WebControlServer::PollCommands()
 		mShowHealthBars.store(mApp->mShowHealthBars);
 	}
 
+	int aProj = mPendingProjDamage.exchange(-1);
+	if (aProj >= 0 && mApp)
+	{
+		mApp->mShowProjectileDamage = (aProj != 0);
+		mShowProjectileDamage.store(mApp->mShowProjectileDamage);
+	}
+
+	int aDmgText = mPendingDamageText.exchange(-1);
+	if (aDmgText >= 0 && mApp)
+	{
+		mApp->mShowDamageText = (aDmgText != 0);
+		mShowDamageText.store(mApp->mShowDamageText);
+	}
+
+	int aCooldown = mPendingCooldown.exchange(-1);
+	if (aCooldown >= 0 && mApp)
+	{
+		mApp->mShowCooldown = (aCooldown != 0);
+		mShowCooldown.store(mApp->mShowCooldown);
+	}
+
+	int aInfSun = mPendingInfiniteSun.exchange(-1);
+	if (aInfSun >= 0 && mApp)
+	{
+		mApp->mInfiniteSun = (aInfSun != 0);
+		mInfiniteSun.store(mApp->mInfiniteSun);
+	}
+
 	// 同步键盘改动的状态回网页
 	if (mApp)
 	{
@@ -434,6 +502,14 @@ void WebControlServer::PollCommands()
 			mShowHealthBars.store(mApp->mShowHealthBars);
 		if (mGameSpeed.load() != mApp->mGameSpeed)
 			mGameSpeed.store(mApp->mGameSpeed);
+		if (mShowProjectileDamage.load() != mApp->mShowProjectileDamage)
+			mShowProjectileDamage.store(mApp->mShowProjectileDamage);
+		if (mShowDamageText.load() != mApp->mShowDamageText)
+			mShowDamageText.store(mApp->mShowDamageText);
+		if (mShowCooldown.load() != mApp->mShowCooldown)
+			mShowCooldown.store(mApp->mShowCooldown);
+		if (mInfiniteSun.load() != mApp->mInfiniteSun)
+			mInfiniteSun.store(mApp->mInfiniteSun);
 	}
 }
 

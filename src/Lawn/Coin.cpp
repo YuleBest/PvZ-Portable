@@ -742,13 +742,16 @@ void Coin::Update()
 	}
 	else if (!mIsBeingCollected)
 	{
-		UpdateFall();
-
-		// 自动捡阳光：阳光落地后立即收集，无需鼠标点击
-		if (mApp->mAutoCollectSun && IsSun() && mHitGround && !mIsBeingCollected && !mDead)
+		// 自动捡阳光：阳光一出现就收集，不等落地
+		if (mApp->mAutoCollectSun && IsSun() && !mIsBeingCollected && !mDead)
 		{
 			PlayCollectSound();
 			Collect();
+			UpdateCollected();
+		}
+		else
+		{
+			UpdateFall();
 		}
 	}
 	else
