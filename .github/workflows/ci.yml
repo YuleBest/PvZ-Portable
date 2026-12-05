@@ -93,6 +93,8 @@ jobs:
 
     - name: Install Dependencies
       run: |
+        # perl-* 是 OpenSSL 的 Configure（Perl 脚本）需要的核心模块，
+        # RHEL9 把它们拆成了独立包
         dnf install -y \
           alsa-lib-devel \
           ccache \
@@ -107,6 +109,11 @@ jobs:
           mesa-libGL-devel \
           nasm \
           ninja-build \
+          perl \
+          perl-FindBin \
+          perl-File-Basename \
+          perl-File-Path \
+          perl-File-Spec \
           pipewire-devel \
           pkgconf-pkg-config \
           pulseaudio-libs-devel \
