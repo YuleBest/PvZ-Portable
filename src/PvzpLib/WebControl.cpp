@@ -333,190 +333,258 @@ std::string WebControlServer::BuildIndexHtml() const
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>PvZ 控制面板</title>
 <style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;padding:16px;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
-  background:#1a1d23;color:#e6e8eb}
-h1{font-size:18px;margin:0 0 14px}
-.card{background:#242830;border:1px solid #333844;border-radius:10px;padding:14px;margin-bottom:12px}
-.card h2{font-size:13px;margin:0 0 10px;color:#9aa3af;font-weight:600;letter-spacing:.04em}
-.stat{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #2d323c}
-.stat:last-child{border-bottom:0}
-.stat span:first-child{color:#9aa3af}
-.stat span:last-child{font-variant-numeric:tabular-nums;font-weight:600}
-.row{display:flex;align-items:center;justify-content:space-between;padding:8px 0}
-.switch{position:relative;width:46px;height:26px;flex:none}
-.switch input{opacity:0;width:0;height:0}
-.slider{position:absolute;inset:0;background:#3a404c;border-radius:26px;cursor:pointer;transition:.15s}
-.slider:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;
-  background:#fff;border-radius:50%;transition:.15s}
-input:checked+.slider{background:#4caf50}
-input:checked+.slider:before{transform:translateX(20px)}
-input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
-.speed-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
-.hint{color:#7a828e;font-size:12px;margin-top:8px}
-.off{color:#e05252}
-.warn{color:#e0a030;font-size:12px}
-.btn{flex:1;padding:9px 0;border:1px solid #3a404c;border-radius:8px;background:#2d323c;
-  color:#e6e8eb;font:inherit;cursor:pointer;transition:.12s}
-.btn:hover{background:#3a404c}
-.btn:active{transform:scale(.97)}
-.btn-warn{border-color:#7a4a2a;background:#3a2a20}
-.btn-warn:hover{background:#4a3426}
+:root{
+  color-scheme:dark;
+  --bg:#0f172a; --card:#1b2336; --muted:#272f42; --border:#334155;
+  --fg:#f8fafc; --fg-muted:#94a3b8;
+  --accent:#22c55e; --accent-dim:#16a34a;
+  --warn:#f59e0b; --danger:#ef4444;
+  --radius:10px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;padding:12px 12px calc(16px + var(--safe-b));
+  font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--fg);
+  max-width:720px;margin:0 auto;
+}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 0 12px}
+h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
+.conn{font-size:12px;color:var(--fg-muted);white-space:nowrap}
+.conn.off{color:var(--danger)}
+
+/* 状态区：紧凑网格 */
+.stats{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;
+}
+.stat{
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  padding:9px 10px;min-width:0;
+}
+.stat .k{font-size:11px;color:var(--fg-muted);display:block;margin-bottom:2px}
+.stat .v{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat.wide{grid-column:span 3}
+.stat.wide .v{font-size:14px;font-weight:600}
+
+/* 分组卡片 */
+.group{
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  margin-bottom:10px;overflow:hidden;
+}
+.group h2{
+  font-size:12px;margin:0;padding:9px 12px 7px;color:var(--fg-muted);
+  font-weight:600;letter-spacing:.06em;
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+
+/* 开关行：整行可点，触控区 >=44px */
+.row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 12px;min-height:46px;cursor:pointer;
+  border-bottom:1px solid rgba(255,255,255,.04);
+  user-select:none;
+}
+.row:last-child{border-bottom:0}
+.row:active{background:rgba(255,255,255,.03)}
+.row .label{font-size:14px;min-width:0}
+.row .note{font-size:11px;color:var(--warn);margin-left:6px}
+.switch{position:relative;width:44px;height:26px;flex:none;pointer-events:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.slider{
+  position:absolute;inset:0;background:var(--muted);border-radius:26px;
+  transition:background .16s ease;
+}
+.slider:before{
+  content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;
+  background:#fff;border-radius:50%;
+  transition:transform .16s ease;
+}
+input:checked+.slider{background:var(--accent)}
+input:checked+.slider:before{transform:translateX(18px)}
+input:focus-visible+.slider{outline:2px solid #fff;outline-offset:2px}
+
+/* 倍速 */
+.speed{padding:10px 12px 12px}
+.speed .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.speed .val{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.speed .val small{font-size:12px;color:var(--fg-muted);font-weight:500;margin-left:2px}
+input[type=range]{
+  width:100%;height:28px;margin:0;background:transparent;accent-color:var(--accent);
+  cursor:pointer;
+}
+.ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--fg-muted);
+  font-variant-numeric:tabular-nums;padding:0 2px}
+
+/* 危险操作 */
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px}
+.btn{
+  min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--border);
+  background:var(--muted);color:var(--fg);font:inherit;font-weight:600;
+  cursor:pointer;transition:background .12s,transform .08s;
+}
+.btn:hover{background:#333c52}
+.btn:active{transform:scale(.98)}
+.btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.btn.danger{border-color:#7f2a2a;background:#3a1f24;color:#fecaca}
+.btn.danger:hover{background:#4a252b}
+
+.hint{font-size:11px;color:var(--fg-muted);padding:0 12px 10px;line-height:1.6}
+kbd{
+  display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;
+  background:var(--muted);border:1px solid var(--border);
+  font:600 11px/16px ui-monospace,Menlo,Consolas,monospace;text-align:center;
+}
+
+@media (min-width:560px){
+  .stats{grid-template-columns:repeat(6,1fr)}
+  .stat.wide{grid-column:span 6}
+}
+@media (prefers-reduced-motion:reduce){
+  .slider,.slider:before,.btn{transition:none}
+}
 </style>
 </head>
 <body>
-<h1>植物大战僵尸 · 控制面板</h1>
+<header>
+  <h1>植物大战僵尸 · 控制面板</h1>
+  <span class="conn" id="conn">连接中</span>
+</header>
 
-<div class="card">
-  <h2>游戏状态</h2>
-  <div class="stat"><span>阳光</span><span id="sun">-</span></div>
-  <div class="stat"><span>关卡</span><span id="level">-</span></div>
-  <div class="stat"><span>波次</span><span id="wave">-</span></div>
-  <div class="stat"><span>僵尸</span><span id="zombies">-</span></div>
-  <div class="stat"><span>植物</span><span id="plants">-</span></div>
-  <div class="stat"><span>状态</span><span id="scene">-</span></div>
-</div>
+<section class="stats" aria-label="游戏状态">
+  <div class="stat"><span class="k">阳光</span><span class="v" id="sun">-</span></div>
+  <div class="stat"><span class="k">关卡</span><span class="v" id="level">-</span></div>
+  <div class="stat"><span class="k">波次</span><span class="v" id="wave">-</span></div>
+  <div class="stat"><span class="k">僵尸</span><span class="v" id="zombies">-</span></div>
+  <div class="stat"><span class="k">植物</span><span class="v" id="plants">-</span></div>
+  <div class="stat"><span class="k">状态</span><span class="v" id="scene">-</span></div>
+</section>
 
-<div class="card">
-  <h2>作弊功能</h2>
-  <div class="row">
-    <span>自动捡阳光</span>
-    <label class="switch"><input type="checkbox" id="auto"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>显示血条</span>
-    <label class="switch"><input type="checkbox" id="bars"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>子弹伤害值</span>
-    <label class="switch"><input type="checkbox" id="proj"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>伤害飘字</span>
-    <label class="switch"><input type="checkbox" id="dmgtext"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>种植冷却</span>
-    <label class="switch"><input type="checkbox" id="cooldown"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>无限阳光 <span id="sunNote" class="warn"></span></span>
-    <label class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>种植无冷却</span>
-    <label class="switch"><input type="checkbox" id="nocd"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>种植不消耗阳光</span>
-    <label class="switch"><input type="checkbox" id="freeplant"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>植物无敌</span>
-    <label class="switch"><input type="checkbox" id="god"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>暂停刷怪</span>
-    <label class="switch"><input type="checkbox" id="pausespawn"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>植物倒计时</span>
-    <label class="switch"><input type="checkbox" id="plantcd"><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>出怪预测</span>
-    <label class="switch"><input type="checkbox" id="wavepred"><span class="slider"></span></label>
-  </div>
-  <div class="row" style="gap:8px">
-    <button id="btnClear" class="btn">清场</button>
-    <button id="btnWin" class="btn btn-warn">直接通关</button>
-  </div>
-  <div class="row" style="display:block">
-    <div style="display:flex;justify-content:space-between;align-items:baseline">
-      <span>倍速</span><span class="speed-val"><span id="speedVal">1</span>x</span>
+<section class="group">
+  <h2>辅助显示</h2>
+  <label class="row"><span class="label">显示血条与数值</span>
+    <span class="switch"><input type="checkbox" id="bars"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">子弹伤害值</span>
+    <span class="switch"><input type="checkbox" id="proj"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">伤害飘字</span>
+    <span class="switch"><input type="checkbox" id="dmgtext"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">植物倒计时</span>
+    <span class="switch"><input type="checkbox" id="plantcd"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">出怪预测</span>
+    <span class="switch"><input type="checkbox" id="wavepred"><span class="slider"></span></span></label>
+</section>
+
+<section class="group">
+  <h2>资源与种植</h2>
+  <label class="row"><span class="label">自动捡阳光</span>
+    <span class="switch"><input type="checkbox" id="auto"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">无限阳光<span class="note" id="sunNote"></span></span>
+    <span class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">种植不消耗阳光</span>
+    <span class="switch"><input type="checkbox" id="freeplant"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">种植无冷却</span>
+    <span class="switch"><input type="checkbox" id="nocd"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">显示种植冷却</span>
+    <span class="switch"><input type="checkbox" id="cooldown"><span class="slider"></span></span></label>
+</section>
+
+<section class="group">
+  <h2>战斗</h2>
+  <label class="row"><span class="label">植物无敌</span>
+    <span class="switch"><input type="checkbox" id="god"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">暂停刷怪</span>
+    <span class="switch"><input type="checkbox" id="pausespawn"><span class="slider"></span></span></label>
+  <div class="speed">
+    <div class="top">
+      <span>游戏倍速</span>
+      <span class="val"><span id="speedVal">1</span><small>x</small></span>
     </div>
-    <input type="range" id="speed" min="1" max="32" step="1" value="1">
-    <div class="hint">键盘 F1 - F12 仍然可用</div>
+    <input type="range" id="speed" min="1" max="32" step="1" value="1" aria-label="游戏倍速">
+    <div class="ticks"><span>1</span><span>8</span><span>16</span><span>24</span><span>32</span></div>
   </div>
-</div>
+</section>
+
+<section class="group">
+  <h2>立即动作</h2>
+  <div class="actions">
+    <button class="btn" id="btnClear" type="button">清场</button>
+    <button class="btn danger" id="btnWin" type="button">直接通关</button>
+  </div>
+  <p class="hint">清场会杀死当前所有僵尸；直接通关会立即结束本关。两者都会弹窗确认。</p>
+</section>
+
+<p class="hint" style="padding:0 2px">
+  键盘快捷键：<kbd>F1</kbd> 自动捡阳光 · <kbd>F2</kbd> 血条 · <kbd>F3</kbd> 倍速 ·
+  <kbd>F4</kbd> 子弹伤害 · <kbd>F5</kbd> 飘字 · <kbd>F6</kbd> 种植冷却 ·
+  <kbd>F7</kbd> 无限阳光 · <kbd>F8</kbd> 无冷却 · <kbd>F9</kbd> 免费种植 ·
+  <kbd>F10</kbd> 植物倒计时 · <kbd>F11</kbd> 出怪预测 · <kbd>F12</kbd> 无敌
+</p>
 
 <script>
 const $ = id => document.getElementById(id);
 const SCENES = {0:'加载中',1:'主菜单',2:'关卡开场',3:'游戏中',4:'僵尸胜利',5:'结算',6:'制作人员',7:'挑战'};
+const TOGGLES = [
+  ['auto','auto'], ['bars','bars'], ['proj','proj'], ['dmgtext','dmgtext'],
+  ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
+  ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
+];
+const STATE_KEYS = {
+  bars:'healthBars', proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
+  infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
+  pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
+  auto:'autoSun',
+};
 
-async function set(params){
+async function send(params){
   try { await fetch('/api/set?' + params); } catch(e) {}
 }
-function pushAuto(){ set('auto=' + ($('auto').checked ? 1 : 0)); }
-function pushBars(){ set('bars=' + ($('bars').checked ? 1 : 0)); }
-function pushProj(){ set('proj=' + ($('proj').checked ? 1 : 0)); }
-function pushDmgText(){ set('dmgtext=' + ($('dmgtext').checked ? 1 : 0)); }
-function pushCooldown(){ set('cooldown=' + ($('cooldown').checked ? 1 : 0)); }
-function pushInfSun(){ set('infsun=' + ($('infsun').checked ? 1 : 0)); }
-function pushNoCd(){ set('nocd=' + ($('nocd').checked ? 1 : 0)); }
-function pushFreePlant(){ set('freeplant=' + ($('freeplant').checked ? 1 : 0)); }
-function pushGod(){ set('god=' + ($('god').checked ? 1 : 0)); }
-function pushPauseSpawn(){ set('pausespawn=' + ($('pausespawn').checked ? 1 : 0)); }
-function pushPlantCd(){ set('plantcd=' + ($('plantcd').checked ? 1 : 0)); }
-function pushWavePred(){ set('wavepred=' + ($('wavepred').checked ? 1 : 0)); }
-function pushSpeed(){ set('speed=' + $('speed').value); }
 
-$('auto').addEventListener('change', pushAuto);
-$('bars').addEventListener('change', pushBars);
-$('proj').addEventListener('change', pushProj);
-$('dmgtext').addEventListener('change', pushDmgText);
-$('cooldown').addEventListener('change', pushCooldown);
-$('infsun').addEventListener('change', pushInfSun);
-$('nocd').addEventListener('change', pushNoCd);
-$('freeplant').addEventListener('change', pushFreePlant);
-$('god').addEventListener('change', pushGod);
-$('pausespawn').addEventListener('change', pushPauseSpawn);
-$('plantcd').addEventListener('change', pushPlantCd);
-$('wavepred').addEventListener('change', pushWavePred);
-// 一次性动作：需要二次确认，避免误触
-$('btnClear').addEventListener('click', () => {
-  if (confirm('清场：杀死当前所有僵尸？')) set('clear=1');
-});
-$('btnWin').addEventListener('click', () => {
-  if (confirm('直接通关：立即结束本关？')) set('win=1');
+TOGGLES.forEach(([id, param]) => {
+  $(id).addEventListener('change', () => send(param + '=' + ($(id).checked ? 1 : 0)));
 });
 $('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
-$('speed').addEventListener('change', pushSpeed);
+$('speed').addEventListener('change', () => send('speed=' + $('speed').value));
 
+$('btnClear').addEventListener('click', () => {
+  if (confirm('清场：杀死当前所有僵尸？')) send('clear=1');
+});
+$('btnWin').addEventListener('click', () => {
+  if (confirm('直接通关：立即结束本关？')) send('win=1');
+});
+
+function setConn(ok){
+  const el = $('conn');
+  el.textContent = ok ? '已连接' : '连接断开';
+  el.className = 'conn' + (ok ? '' : ' off');
+}
+
+let lastState = null;
 async function poll(){
   try {
-    const r = await fetch('/api/state');
-    const s = await r.json();
+    const s = await (await fetch('/api/state')).json();
+    lastState = s;
+    setConn(true);
     $('sun').textContent = s.sun;
     $('level').textContent = s.hasBoard ? s.level : '-';
-    $('wave').textContent = s.hasBoard ? (s.wave + ' / ' + s.waves) : '-';
+    $('wave').textContent = s.hasBoard ? (s.wave + '/' + s.waves) : '-';
     $('zombies').textContent = s.zombies;
     $('plants').textContent = s.plants;
     $('scene').textContent = s.paused ? '已暂停' : (SCENES[s.scene] || ('场景 ' + s.scene));
-    if (document.activeElement !== $('auto'))   $('auto').checked = s.autoSun;
-    if (document.activeElement !== $('bars'))   $('bars').checked = s.healthBars;
-    if (document.activeElement !== $('proj'))   $('proj').checked = s.projDamage;
-    if (document.activeElement !== $('dmgtext')) $('dmgtext').checked = s.damageText;
-    if (document.activeElement !== $('cooldown')) $('cooldown').checked = s.cooldown;
-    if (document.activeElement !== $('infsun')) $('infsun').checked = s.infiniteSun;
-    if (document.activeElement !== $('nocd'))   $('nocd').checked = s.noCooldown;
-    if (document.activeElement !== $('freeplant')) $('freeplant').checked = s.freePlanting;
-    if (document.activeElement !== $('god'))       $('god').checked = s.godMode;
-    if (document.activeElement !== $('pausespawn')) $('pausespawn').checked = s.pauseSpawning;
-    if (document.activeElement !== $('plantcd'))   $('plantcd').checked = s.plantCountdown;
-    if (document.activeElement !== $('wavepred'))  $('wavepred').checked = s.wavePrediction;
-    // 小游戏关提示：无限阳光在此关卡不会生效
-    $('sunNote').textContent = (s.sunScoreMode && s.infiniteSun) ? '（本关已自动停用）' : '';
+    // 不覆盖用户正在操作的控件
+    TOGGLES.forEach(([id]) => {
+      if (document.activeElement !== $(id)) $(id).checked = !!s[STATE_KEYS[id]];
+    });
     if (document.activeElement !== $('speed')) {
       $('speed').value = s.speed;
       $('speedVal').textContent = s.speed;
     }
+    $('sunNote').textContent = (s.sunScoreMode && s.infiniteSun) ? '本关已自动停用' : '';
   } catch(e) {
-    $('scene').innerHTML = '<span class="off">连接断开</span>';
+    setConn(false);
   }
 }
 setInterval(poll, 500);

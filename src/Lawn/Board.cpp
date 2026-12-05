@@ -7820,9 +7820,9 @@ void Board::DrawPlantCountdowns(Graphics* g)
 
 		Rect aRect = aPlant->GetPlantRect();
 		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aType, aPlant->mPlantCol, aPlant->mRow);
-		// 画在血量数值上方，避免与血条重叠
+		// 血条顶边在 -8，血量数值基线在 -21，倒计时再往上 13 像素避免重叠
 		int aX = aRect.mX + aRect.mWidth / 2;
-		int aY = aRect.mY + static_cast<int>(aOffsetY) - 21;
+		int aY = aRect.mY + static_cast<int>(aOffsetY) - 34;
 		PvzpDrawOutlinedString(g, PvzpFormatTicks(aTicks), aX, aY,
 			Sexy::FONT_PICO129, aColor);
 	}
@@ -7884,8 +7884,11 @@ void Board::DrawWavePrediction(Graphics* g)
 		if (aCounts[i] <= 0)
 			continue;
 
-		std::string aName = std::format("[{}]", gZombieDefs[i].mZombieName);
-		std::string aLine = std::format("{} x {}", aCounts[i], aName);
+		// 先单独翻译名称再拼接：PvzpStringTranslate 只处理以 [ 开头的整串，
+		// 把 [KEY] 嵌进 "N x [KEY]" 会导致不翻译而显示英文键名
+		std::string_view aRawName = PvzpStringTranslate(
+			std::format("[{}]", gZombieDefs[i].mZombieName));
+		std::string aLine = std::format("{} x {}", aCounts[i], aRawName);
 		PvzpDrawOutlinedString(g, aLine, aPanelX + 8, aY,
 			Sexy::FONT_PICO129, Color(255, 255, 255));
 		aY += aLineH;
