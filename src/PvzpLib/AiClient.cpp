@@ -349,6 +349,20 @@ namespace
 		return theText.substr(aStart, aEnd - aStart + 1);
 	}
 
+	// 取阵容 JSON 顶层的整数字段（目前只有 slots）
+	int ExtractIntField(const std::string& theJson, const char* theName)
+	{
+		JsonValue aRoot;
+		JsonParser aParser(theJson);
+		if (!aParser.Parse(aRoot))
+			return 0;
+
+		const JsonValue* aValue = aRoot.Find(theName);
+		if (!aValue || aValue->mType != JsonValue::Type::Number)
+			return 0;
+		return static_cast<int>(aValue->mNumber);
+	}
+
 }
 
 AiClient::~AiClient()
@@ -402,8 +416,12 @@ std::string AiClient::BuildRequestBody(const AiConfig& theConfig, const std::str
 		"4. summary 用中文，说明整体打法思路\n"
 		"5. 只能从「可选植物」列表里选，不能选列表外的植物";
 
-	std::string aUser = "本局数据（JSON）：\n" + theLineupJson +
-		"\n\n请根据以上数据，推荐 " + std::to_string(0) + " 株植物。";	// 槽位数从数据里读
+	int aSlots = ExtractIntField(theLineupJson, "slots");
+	std::string aUser = "本局数据（JSON）：\n" + theLineupJson;
+	if (aSlots > 0)
+		aUser += std::format("\n\n请根据以上数据，推荐 {} 株植物。", aSlots);
+	else
+		aUser += "\n\n请根据以上数据，推荐植物阵容。";
 
 	std::string aBody = "{";
 	aBody += std::format("\"model\":\"{}\"", PvzpJsonEscape(theConfig.mModel));
