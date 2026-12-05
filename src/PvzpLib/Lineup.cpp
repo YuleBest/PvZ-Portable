@@ -283,6 +283,10 @@ std::string PvzpBuildLineupJson(Board* theBoard)
 			continue;	// 模仿者单独处理
 		if (!aApp->HasSeedType(aType))
 			continue;
+		// 白天关卡（含泳池、屋顶）的蘑菇种下即进入睡眠，没有咖啡豆就无法作战，
+		// 不能算作可用植物
+		if (Plant::IsNocturnal(aType) && !theBoard->StageIsNight())
+			continue;
 
 		const PlantDefinition& aDef = GetPlantDefinition(aType);
 		PlantAttack aAttack = GetPlantAttack(aType);
