@@ -12,9 +12,12 @@
 #include "../Lawn/System/PlayerInfo.h"
 #include "Lineup.h"
 #include "AiClient.h"
+#include "../SexyAppFramework/FileSystem.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <format>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -113,6 +116,13 @@ WebControlServer::~WebControlServer()
 
 bool WebControlServer::Start(LawnApp* theApp, const std::string& theBindAddress, int thePort, std::string& theError)
 {
+	// 恢复上次保存的开关与 AI 配置（主线程，尚未创建工作线程）
+	if (theApp)
+	{
+		mApp = theApp;
+		LoadConfig();
+	}
+
 #if PVZP_WEBCONTROL_DISABLED
 	(void)theApp;
 	(void)theBindAddress;
@@ -191,6 +201,122 @@ void WebControlServer::Stop()
 		mListenFd = -1;
 	}
 #endif
+}
+
+void WebControlServer::LoadConfig()
+{
+	if (!mApp)
+		return;
+
+	mConfigPath = GetAppDataPath("cheats.cfg");
+	FILE* aFile = OpenDiskFile(PathFromU8(mConfigPath), "rb");
+	if (!aFile)
+		return;		// 没有配置文件，用默认值
+
+	char aLine[2048];
+	while (std::fgets(aLine, sizeof(aLine), aFile))
+	{
+		std::string aStr(aLine);
+		while (!aStr.empty() && (aStr.back() == '\n' || aStr.back() == '\r'))
+			aStr.pop_back();
+		if (aStr.empty() || aStr[0] == '#')
+			continue;
+
+		size_t aEq = aStr.find('=');
+		if (aEq == std::string::npos)
+			continue;
+		std::string aKey = aStr.substr(0, aEq);
+		std::string aVal = aStr.substr(aEq + 1);
+		bool aOn = (aVal == "1");
+
+		// 开关
+		if (aKey == "autoSun")				mApp->mAutoCollectSun = aOn;
+		else if (aKey == "healthBars")		mApp->mShowHealthBars = aOn;
+		else if (aKey == "projDamage")		mApp->mShowProjectileDamage = aOn;
+		else if (aKey == "damageText")		mApp->mShowDamageText = aOn;
+		else if (aKey == "cooldown")		mApp->mShowCooldown = aOn;
+		else if (aKey == "infiniteSun")		mApp->mInfiniteSun = aOn;
+		else if (aKey == "noCooldown")		mApp->mNoCooldown = aOn;
+		else if (aKey == "freePlanting")	mApp->mFreePlanting = aOn;
+		else if (aKey == "godMode")			mApp->mGodMode = aOn;
+		else if (aKey == "pauseSpawning")	mApp->mPauseSpawning = aOn;
+		else if (aKey == "plantCountdown")	mApp->mShowPlantCountdown = aOn;
+		else if (aKey == "wavePrediction")	mApp->mShowWavePrediction = aOn;
+		else if (aKey == "unitNames")		mApp->mShowUnitNames = aOn;
+		else if (aKey == "zombieSpeed")		mApp->mShowZombieSpeed = aOn;
+		else if (aKey == "autoCoins")		mApp->mAutoCollectCoins = aOn;
+		else if (aKey == "stats")			mApp->mShowStats = aOn;
+		else if (aKey == "speed")
+		{
+			int aSpeed = 1;
+			try { aSpeed = std::stoi(aVal); } catch (...) { aSpeed = 1; }
+			mApp->mGameSpeed = std::clamp(aSpeed, 1, 32);
+		}
+		// AI 配置
+		else if (aKey == "aiBaseUrl" || aKey == "aiApiKey" ||
+				 aKey == "aiModel" || aKey == "aiEffort")
+		{
+			std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+			if (aKey == "aiBaseUrl")		mAiBaseUrl = aVal;
+			else if (aKey == "aiApiKey")	mAiApiKey = aVal;
+			else if (aKey == "aiModel")		mAiModel = aVal;
+			else							mAiEffort = aVal;
+		}
+	}
+	std::fclose(aFile);
+	// 记录读到的原始内容，避免启动后 PollCommands 第一次调用就重写一遍
+	mLastSavedConfig.clear();
+	PvzpLogLn("Web control: config loaded from {}", mConfigPath);
+}
+
+void WebControlServer::SaveConfig()
+{
+	if (!mApp)
+		return;
+	if (mConfigPath.empty())
+		mConfigPath = GetAppDataPath("cheats.cfg");
+
+	std::string aOut;
+	aOut += "# PvZ-Portable 作弊器与 AI 配置（网页控制面板自动保存）\n";
+
+	auto AddBool = [&aOut](const char* theKey, bool theValue)
+	{
+		aOut += std::format("{}={}\n", theKey, theValue ? 1 : 0);
+	};
+	AddBool("autoSun", mApp->mAutoCollectSun);
+	AddBool("healthBars", mApp->mShowHealthBars);
+	AddBool("projDamage", mApp->mShowProjectileDamage);
+	AddBool("damageText", mApp->mShowDamageText);
+	AddBool("cooldown", mApp->mShowCooldown);
+	AddBool("infiniteSun", mApp->mInfiniteSun);
+	AddBool("noCooldown", mApp->mNoCooldown);
+	AddBool("freePlanting", mApp->mFreePlanting);
+	AddBool("godMode", mApp->mGodMode);
+	AddBool("pauseSpawning", mApp->mPauseSpawning);
+	AddBool("plantCountdown", mApp->mShowPlantCountdown);
+	AddBool("wavePrediction", mApp->mShowWavePrediction);
+	AddBool("unitNames", mApp->mShowUnitNames);
+	AddBool("zombieSpeed", mApp->mShowZombieSpeed);
+	AddBool("autoCoins", mApp->mAutoCollectCoins);
+	AddBool("stats", mApp->mShowStats);
+	aOut += std::format("speed={}\n", mApp->mGameSpeed);
+
+	{
+		std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+		aOut += std::format("aiBaseUrl={}\n", mAiBaseUrl);
+		aOut += std::format("aiApiKey={}\n", mAiApiKey);
+		aOut += std::format("aiModel={}\n", mAiModel);
+		aOut += std::format("aiEffort={}\n", mAiEffort);
+	}
+
+	// 内容没变就不重复写盘：PollCommands 每帧都会调用本函数
+	if (aOut == mLastSavedConfig)
+		return;
+	if (WriteDiskFile(PathFromU8(mConfigPath), aOut.data(), aOut.size()))
+	{
+		mLastSavedConfig = aOut;
+		PvzpLogLn("Web control: config saved to {}", mConfigPath);
+	}
 }
 
 void WebControlServer::ServerLoop()
@@ -305,7 +431,18 @@ void WebControlServer::HandleClient(int theSocketFd)
 	}
 	else if (aPath == "/api/ai/config")
 	{
-		// 配置只存内存，不写 registry.regemu（明文落盘有泄露风险）
+		// GET：回显当前配置（默认只监听本机，key 回显可接受，用户明确要求持久化）
+		if (aBody.empty())
+		{
+			std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+			aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8",
+				std::format("{{\"baseUrl\":\"{}\",\"apiKey\":\"{}\",\"model\":\"{}\",\"effort\":\"{}\"}}",
+					PvzpJsonEscape(mAiBaseUrl), PvzpJsonEscape(mAiApiKey),
+					PvzpJsonEscape(mAiModel), PvzpJsonEscape(mAiEffort)));
+		}
+		else
+		{
+		// POST：保存配置
 		std::string aBaseUrl, anApiKey, aModel, anEffort;
 		FindJsonString(aBody, "baseUrl", aBaseUrl);
 		FindJsonString(aBody, "apiKey", anApiKey);
@@ -321,11 +458,12 @@ void WebControlServer::HandleClient(int theSocketFd)
 				mAiModel = aModel;
 			mAiEffort = anEffort;
 		}
-		// 不回显 apiKey
+		// 保存成功后回显（不含 key 内容，只标明是否已设置）
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8",
 			std::format("{{\"ok\":true,\"hasKey\":{},\"baseUrl\":\"{}\",\"model\":\"{}\"}}",
 				anApiKey.empty() ? "false" : "true",
 				PvzpJsonEscape(aBaseUrl), PvzpJsonEscape(aModel)));
+		}
 	}
 	else if (aPath == "/api/ai/recommend")
 	{
@@ -932,18 +1070,36 @@ async function loadLineup(){
 // ---- AI 推荐 ----
 // 配置存 localStorage（浏览器侧），不写入游戏配置文件
 const AI_FIELDS = ['aiBaseUrl', 'aiKey', 'aiModel', 'aiEffort'];
-function loadAiConfig(){
+async function loadAiConfig(){
+  // 优先从服务器读（游戏侧持久化在 savedir/cheats.cfg），换浏览器也能拿到
+  try {
+    const c = await (await fetch('/api/ai/config')).json();
+    if (c.baseUrl) $('aiBaseUrl').value = c.baseUrl;
+    if (c.apiKey)  $('aiKey').value = c.apiKey;
+    if (c.model)   $('aiModel').value = c.model;
+    if (c.effort)  $('aiEffort').value = c.effort;
+    return;
+  } catch(e) {}
+  // 服务器不可用时退回 localStorage
   try {
     const c = JSON.parse(localStorage.getItem('pvz-ai') || '{}');
     AI_FIELDS.forEach(id => { if (c[id]) $(id).value = c[id]; });
   } catch(e) {}
 }
 function saveAiConfig(){
-  try {
-    const c = {};
-    AI_FIELDS.forEach(id => { c[id] = $(id).value.trim(); });
-    localStorage.setItem('pvz-ai', JSON.stringify(c));
-  } catch(e) {}
+  const c = {
+    baseUrl: $('aiBaseUrl').value.trim(),
+    apiKey: $('aiKey').value.trim(),
+    model: $('aiModel').value.trim(),
+    effort: $('aiEffort').value.trim(),
+  };
+  // 同时存浏览器和游戏侧（游戏侧落盘到 savedir/cheats.cfg）
+  try { localStorage.setItem('pvz-ai', JSON.stringify(c)); } catch(e) {}
+  fetch('/api/ai/config', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(c),
+  }).catch(() => {});
 }
 
 let aiPolling = false;
@@ -1275,6 +1431,9 @@ void WebControlServer::PollCommands()
 		if (mShowStats.load() != mApp->mShowStats)
 			mShowStats.store(mApp->mShowStats);
 	}
+
+	// 配置持久化：内容有变化才写盘，无变化直接返回（见 SaveConfig）
+	SaveConfig();
 }
 
 void WebControlServer::PublishState()

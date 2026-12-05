@@ -59,6 +59,11 @@ public:
 	void				PollCommands();		// 消费网页发来的开关/倍速请求
 	void				PublishState();		// 发布游戏状态快照
 
+	// 配置持久化（主线程调用）：开关、倍速与 AI 配置存到 savedir 下的
+	// cheats.cfg，避免每次启动重新设置
+	void				LoadConfig();
+	void				SaveConfig();
+
 private:
 	void				ServerLoop();
 	void				HandleClient(int theSocketFd);
@@ -129,6 +134,8 @@ private:
 	// AI 推荐：配置存在内存里（不落盘，避免 API key 明文写入 registry.regemu），
 	// 请求由 AiClient 的工作线程执行
 	AiClient				mAi;
+	std::string				mConfigPath;
+	std::string				mLastSavedConfig;	// 上次写盘的内容，内容没变就不重复写
 	std::mutex				mAiConfigMutex;
 	std::string				mAiBaseUrl;
 	std::string				mAiApiKey;
