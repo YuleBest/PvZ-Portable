@@ -9,6 +9,7 @@
 
 #include "../LawnApp.h"
 #include "../Lawn/Board.h"
+#include "../Lawn/SeedPacket.h"	// SeedBank 的完整定义（读 mNumPackets）
 #include "../Lawn/System/PlayerInfo.h"
 #include "Lineup.h"
 #include "AiClient.h"
