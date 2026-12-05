@@ -102,7 +102,9 @@ public:
 	bool							mShowProjectileDamage;	// 显示飞行中子弹的伤害
 	bool							mShowDamageText;		// 子弹命中时飘出伤害数字
 	bool							mShowCooldown;			// 显示植物种植冷却
-	bool							mInfiniteSun;			// 无限阳光
+	bool							mInfiniteSun;			// 无限阳光（小游戏关自动禁用）
+	bool							mNoCooldown;			// 种植无冷却
+	bool							mFreePlanting;			// 种植不消耗阳光（独立于无限阳光，小游戏关也可用）
 	// --- 网页控制面板 ---
 	bool							mWebControlEnabled;
 	std::string						mWebControlBind;

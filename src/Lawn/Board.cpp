@@ -5658,7 +5658,8 @@ void Board::UpdateGame()
 	mMainCounter++;
 
 	// 无限阳光：每帧补满到原生上限 9990（UI 按 4 位设计，不会溢出）
-	if (mApp->mInfiniteSun)
+	// 老虎机与水族馆把阳光当分数用，强制补满会直接触发通关奖励，因此这两关自动失效
+	if (mApp->mInfiniteSun && !IsSunScoreGameMode())
 		mSunMoney = 9990;
 
 	UpdateSunSpawning();
@@ -7915,6 +7916,18 @@ void Board::KeyDown(KeyCode theKey)
 		PvzpLogLn("Infinite sun: {}", mApp->mInfiniteSun ? "ON" : "OFF");
 		return;
 	}
+	if (theKey == KeyCode::KEYCODE_F8)
+	{
+		mApp->mNoCooldown = !mApp->mNoCooldown;
+		PvzpLogLn("No cooldown: {}", mApp->mNoCooldown ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F9)
+	{
+		mApp->mFreePlanting = !mApp->mFreePlanting;
+		PvzpLogLn("Free planting: {}", mApp->mFreePlanting ? "ON" : "OFF");
+		return;
+	}
 
 	if (mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO &&
 		mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&
@@ -8755,11 +8768,28 @@ int Board::CountCoinsBeingCollected()
 	return aCount;
 }
 
+bool Board::IsSunScoreGameMode() const
+{
+	// 老虎机与水族馆把阳光当分数：强制补满会直接触发通关奖励
+	return mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_SLOT_MACHINE ||
+		mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZOMBIQUARIUM;
+}
+
+bool Board::IsFreePlantingActive() const
+{
+	// 免费种植是独立开关，任何模式都可用；
+	// 无限阳光在小游戏关自动失效，但仍能让种植不扣款
+	if (mApp->mFreePlanting)
+		return true;
+
+	return mApp->mInfiniteSun;
+}
+
 bool Board::TakeSunMoney(int theAmount)
 {
-	if (mApp->mInfiniteSun)
+	if (IsFreePlantingActive())
 	{
-		// 无限阳光：允许购买但不扣款
+		// 免费种植 / 无限阳光：允许购买但不扣款
 		return true;
 	}
 
@@ -8776,7 +8806,7 @@ bool Board::TakeSunMoney(int theAmount)
 
 bool Board::CanTakeSunMoney(int theAmount)
 {
-	if (mApp->mInfiniteSun)
+	if (IsFreePlantingActive())
 		return true;
 
 	return theAmount <= mSunMoney + CountSunBeingCollected();

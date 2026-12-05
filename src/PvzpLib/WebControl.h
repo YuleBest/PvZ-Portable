@@ -81,6 +81,8 @@ private:
 	std::atomic<int>		mPendingDamageText{-1};
 	std::atomic<int>		mPendingCooldown{-1};
 	std::atomic<int>		mPendingInfiniteSun{-1};
+	std::atomic<int>		mPendingNoCooldown{-1};
+	std::atomic<int>		mPendingFreePlanting{-1};
 
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
@@ -90,6 +92,9 @@ private:
 	std::atomic<bool>	mShowDamageText{false};
 	std::atomic<bool>	mShowCooldown{false};
 	std::atomic<bool>	mInfiniteSun{false};
+	std::atomic<bool>	mNoCooldown{false};
+	std::atomic<bool>	mFreePlanting{false};
+	std::atomic<bool>	mSunScoreMode{false};		// 当前是否处于把阳光当分数的小游戏
 };
 
 extern WebControlServer* gWebControl;

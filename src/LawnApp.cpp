@@ -162,6 +162,8 @@ LawnApp::LawnApp()
 	mShowDamageText = false;
 	mShowCooldown = false;
 	mInfiniteSun = false;
+	mNoCooldown = false;
+	mFreePlanting = false;
 	mWebControlEnabled = false;
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;

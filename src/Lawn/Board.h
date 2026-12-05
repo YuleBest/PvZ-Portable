@@ -369,6 +369,8 @@ public:
 	void							DrawDamageTexts(Graphics* g);
 	void							UpdateDamageTexts();
 	void							AddDamageText(float theX, float theY, int theAmount);
+	bool							IsSunScoreGameMode() const;
+	bool							IsFreePlantingActive() const;
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

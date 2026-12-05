@@ -915,8 +915,17 @@ void SeedPacket::WasPlanted()
 	else
 	{
 		mTimesUsed++;
-		mRefreshing = true;
-		mRefreshTime = Plant::GetRefreshTime(mPacketType, mImitaterType);
+		if (mApp->mNoCooldown)
+		{
+			// 种植无冷却：卡片保持可用
+			mActive = true;
+			FlashIfReady();
+		}
+		else
+		{
+			mRefreshing = true;
+			mRefreshTime = Plant::GetRefreshTime(mPacketType, mImitaterType);
+		}
 	}
 }
 

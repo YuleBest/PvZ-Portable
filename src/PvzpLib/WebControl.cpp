@@ -247,6 +247,10 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingCooldown.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "infsun", aValue))
 			mPendingInfiniteSun.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "nocd", aValue))
+			mPendingNoCooldown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "freeplant", aValue))
+			mPendingFreePlanting.store(aValue ? 1 : 0);
 
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 	}
@@ -286,6 +290,9 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"damageText\":" + std::string(mShowDamageText.load() ? "true" : "false");
 	aJson += ",\"cooldown\":" + std::string(mShowCooldown.load() ? "true" : "false");
 	aJson += ",\"infiniteSun\":" + std::string(mInfiniteSun.load() ? "true" : "false");
+	aJson += ",\"noCooldown\":" + std::string(mNoCooldown.load() ? "true" : "false");
+	aJson += ",\"freePlanting\":" + std::string(mFreePlanting.load() ? "true" : "false");
+	aJson += ",\"sunScoreMode\":" + std::string(mSunScoreMode.load() ? "true" : "false");
 	aJson += "}";
 	return aJson;
 }
@@ -335,6 +342,7 @@ input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
 .speed-val{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
 .hint{color:#7a828e;font-size:12px;margin-top:8px}
 .off{color:#e05252}
+.warn{color:#e0a030;font-size:12px}
 </style>
 </head>
 <body>
@@ -373,15 +381,23 @@ input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
     <label class="switch"><input type="checkbox" id="cooldown"><span class="slider"></span></label>
   </div>
   <div class="row">
-    <span>无限阳光</span>
+    <span>无限阳光 <span id="sunNote" class="warn"></span></span>
     <label class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>种植无冷却</span>
+    <label class="switch"><input type="checkbox" id="nocd"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>种植不消耗阳光</span>
+    <label class="switch"><input type="checkbox" id="freeplant"><span class="slider"></span></label>
   </div>
   <div class="row" style="display:block">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
       <span>倍速</span><span class="speed-val"><span id="speedVal">1</span>x</span>
     </div>
     <input type="range" id="speed" min="1" max="32" step="1" value="1">
-    <div class="hint">键盘 F1 / F2 / F3 / F4 / F5 / F6 / F7 仍然可用</div>
+    <div class="hint">键盘 F1 - F9 仍然可用</div>
   </div>
 </div>
 
@@ -398,6 +414,8 @@ function pushProj(){ set('proj=' + ($('proj').checked ? 1 : 0)); }
 function pushDmgText(){ set('dmgtext=' + ($('dmgtext').checked ? 1 : 0)); }
 function pushCooldown(){ set('cooldown=' + ($('cooldown').checked ? 1 : 0)); }
 function pushInfSun(){ set('infsun=' + ($('infsun').checked ? 1 : 0)); }
+function pushNoCd(){ set('nocd=' + ($('nocd').checked ? 1 : 0)); }
+function pushFreePlant(){ set('freeplant=' + ($('freeplant').checked ? 1 : 0)); }
 function pushSpeed(){ set('speed=' + $('speed').value); }
 
 $('auto').addEventListener('change', pushAuto);
@@ -406,6 +424,8 @@ $('proj').addEventListener('change', pushProj);
 $('dmgtext').addEventListener('change', pushDmgText);
 $('cooldown').addEventListener('change', pushCooldown);
 $('infsun').addEventListener('change', pushInfSun);
+$('nocd').addEventListener('change', pushNoCd);
+$('freeplant').addEventListener('change', pushFreePlant);
 $('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
 $('speed').addEventListener('change', pushSpeed);
 
@@ -425,6 +445,10 @@ async function poll(){
     if (document.activeElement !== $('dmgtext')) $('dmgtext').checked = s.damageText;
     if (document.activeElement !== $('cooldown')) $('cooldown').checked = s.cooldown;
     if (document.activeElement !== $('infsun')) $('infsun').checked = s.infiniteSun;
+    if (document.activeElement !== $('nocd'))   $('nocd').checked = s.noCooldown;
+    if (document.activeElement !== $('freeplant')) $('freeplant').checked = s.freePlanting;
+    // 小游戏关提示：无限阳光在此关卡不会生效
+    $('sunNote').textContent = (s.sunScoreMode && s.infiniteSun) ? '（本关已自动停用）' : '';
     if (document.activeElement !== $('speed')) {
       $('speed').value = s.speed;
       $('speedVal').textContent = s.speed;
@@ -493,6 +517,20 @@ void WebControlServer::PollCommands()
 		mInfiniteSun.store(mApp->mInfiniteSun);
 	}
 
+	int aNoCd = mPendingNoCooldown.exchange(-1);
+	if (aNoCd >= 0 && mApp)
+	{
+		mApp->mNoCooldown = (aNoCd != 0);
+		mNoCooldown.store(mApp->mNoCooldown);
+	}
+
+	int aFreePlant = mPendingFreePlanting.exchange(-1);
+	if (aFreePlant >= 0 && mApp)
+	{
+		mApp->mFreePlanting = (aFreePlant != 0);
+		mFreePlanting.store(mApp->mFreePlanting);
+	}
+
 	// 同步键盘改动的状态回网页
 	if (mApp)
 	{
@@ -510,6 +548,10 @@ void WebControlServer::PollCommands()
 			mShowCooldown.store(mApp->mShowCooldown);
 		if (mInfiniteSun.load() != mApp->mInfiniteSun)
 			mInfiniteSun.store(mApp->mInfiniteSun);
+		if (mNoCooldown.load() != mApp->mNoCooldown)
+			mNoCooldown.store(mApp->mNoCooldown);
+		if (mFreePlanting.load() != mApp->mFreePlanting)
+			mFreePlanting.store(mApp->mFreePlanting);
 	}
 }
 
@@ -526,6 +568,9 @@ void WebControlServer::PublishState()
 	mState.mHasBoard.store(aBoard != nullptr);
 	if (!aBoard)
 		return;
+
+	// 网页据此提示「无限阳光在此关卡已自动失效」
+	mSunScoreMode.store(aBoard->IsSunScoreGameMode());
 
 	mState.mSunMoney.store(aBoard->mSunMoney);
 	mState.mLevel.store(aBoard->mLevel);
