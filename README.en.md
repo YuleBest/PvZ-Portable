@@ -51,24 +51,32 @@ Features can be controlled two ways: **keyboard shortcuts** and a **web control 
 
 ### Web Control Panel
 
-Launch with `-web` to enable the panel and control the game from a browser or phone:
+**The panel is enabled by default.** Start the game and open `http://127.0.0.1:8730` in a browser. This also makes it usable on Android, where launch parameters cannot be passed.
 
 ```bash
-./pvz-portable -web                    # listen on 127.0.0.1:8730 only
-./pvz-portable -web -listen 0.0.0.0    # allow LAN devices (e.g. phone)
-./pvz-portable -web -webport 9000      # custom port
+./pvz-portable                      # default: listen on 127.0.0.1:8730
+./pvz-portable -listen 0.0.0.0      # allow LAN devices (e.g. another computer)
+./pvz-portable -webport 9000        # custom port
+./pvz-portable -noweb               # disable the panel (e.g. if the port is taken)
 ```
 
-Open `http://127.0.0.1:8730` to see the panel. It is organized into four groups:
+The panel is organized into six groups:
 
 | Group | Contents |
 | :--- | :--- |
+| **Lineup** | Level info, available plants (cost / theoretical DPS), zombie lineup (count / HP / speed) |
 | **Display** | Health bars with numbers, projectile damage, damage numbers, plant countdowns, wave prediction, unit names, zombie speed, DPS & sun rate |
 | **Resources** | Auto-collect sun, auto-collect coins, infinite sun, free planting, no cooldown, seed cooldown display |
 | **Combat** | God mode, pause spawning, game speed (1-32x) |
 | **Actions** | +1000 coins, clear zombies, clear graves, win level |
+| **AI Lineup** | Fill in an OpenAI-compatible API and let an LLM recommend plants for the current level |
+| **Save Sync** | Bidirectional save sync over WebDAV |
 
 The panel also shows live game state: sun, level, wave, zombie count, plant count, coins, current scene.
+
+Settings (toggles, speed, AI and WebDAV configuration) are saved to `cheats.cfg` in the save directory and restored on the next launch.
+
+> **Security note:** The HTTP thread only reads and writes `std::atomic` variables and never touches game objects; all game state changes run on the main thread. It binds to localhost by default — when enabling LAN access, any device on the same network can reach it. The AI API key and WebDAV password are stored in plaintext in `cheats.cfg`; use `-noweb` if that is a concern.
 
 > **Thread safety:** The HTTP thread only reads and writes `std::atomic` variables and never touches game objects; all game state changes run on the main thread. It binds to localhost by default — when enabling LAN access, note that any device on the same network can reach it.
 
@@ -108,6 +116,38 @@ The panel also shows live game state: sun, level, wave, zombie count, plant coun
 
 **Font limitation**
 None of the built-in fonts have glyphs for the Chinese characters for "second" or "minute", so speed uses "cells/s" and sun rate uses "sun/min".
+
+### AI Lineup Recommendation
+
+Fill in an **OpenAI-compatible** endpoint, API key and model name in the web panel, then click **Generate**. The game sends the current level data to the model and shows the recommended plants with reasons.
+
+- Data sent: level info (number, day/night, pool, fog, roof, gravestones, rows, waves, seed slots), available plants (cost, cooldown, HP, damage, theoretical DPS, nocturnal/aquatic flags), zombie lineup (type, count, body/helmet/shield/flying HP, speed range, pick weight)
+- Result: each recommended plant with a reason, plus an overall strategy summary; the model's reasoning can be expanded
+- Supports `https://` (TLS via statically linked OpenSSL, with certificate chain and hostname verification) and `http://`
+- Optional reasoning-effort parameter (`low` / `medium` / `high`) where the endpoint supports it
+- Results are matched to in-game names by plant **id**, not by the name the model returns
+- The request runs on a worker thread and never blocks the game or the panel
+
+**Limitation:** Not supported on Windows and WebAssembly builds (no POSIX sockets; the panel itself is unavailable there too).
+
+### Save Sync (WebDAV)
+
+Enter a WebDAV URL, username and password in the panel and click **Sync** to keep saves in sync across devices.
+
+Rules:
+- **Local newer** → upload
+- **Remote newer** → download
+- **Only on one side** → copy to the other side
+- Times within 2 seconds are treated as equal and skipped (HTTP time has second precision)
+
+Syncs everything under `userdata/` (`user1.dat`, `users.dat`, `game1_0.v4`, etc.); enabling "also sync cheat config" includes `cheats.cfg`. The remote directory is created automatically if missing (default `PvZPortable`).
+
+The panel shows a local save summary (level, coins, times finished) and lists each file's result after syncing.
+
+**Notes:**
+- Syncing is refused while a level is in progress, to avoid conflicting with the game's own save writes. Return to the main menu first.
+- Sync is whole-file copy, not merge. If both sides changed the same save, the newer one wins.
+- The first sync uploads all local saves; make sure the remote directory is the one you intend to use.
 
 ---
 
@@ -241,9 +281,11 @@ Both `-flag <value>` and `-flag=<value>` syntaxes are supported:
 - `-savedir <path>`: Override the directory used for writable data (saves, caches, settings, and screenshots).
 
 ### Web Control Panel
-- `-web`: Enable the web control panel (binds `127.0.0.1:8730` by default).
-- `-listen <addr>`: Bind address, e.g. `0.0.0.0` to reach it from LAN devices.
-- `-webport <n>`: Override the default port.
+The panel is enabled by default; these flags override that:
+- `-web`: Explicitly enable (same as the default; kept for older scripts).
+- `-noweb`: Disable the panel.
+- `-listen <addr>`: Bind address, default `127.0.0.1`; use `0.0.0.0` for LAN access.
+- `-webport <n>`: Override the default port `8730`.
 
 ### Recording and Playing Back Gameplay
 Demo files (`.dmo`) record deterministic input and RNG state for debugging and regression testing. Automatically named recordings are written to the current working directory:
