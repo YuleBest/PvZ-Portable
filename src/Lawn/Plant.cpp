@@ -2854,6 +2854,10 @@ void Plant::UpdateReanim()
 
 void Plant::Update()
 {
+	// 无敌：每帧把血量补回上限，覆盖啃食、子弹、碾压等所有伤害来源
+	if (mApp->mGodMode && mPlantMaxHealth > 0 && mPlantHealth < mPlantMaxHealth)
+		mPlantHealth = mPlantMaxHealth;
+
 	bool doUpdate = false;
 	if (IsOnBoard() && mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO && mApp->IsWallnutBowlingLevel())
 		doUpdate = true;
@@ -2869,7 +2873,7 @@ void Plant::Update()
 		UpdateAbilities();
 		Animate();
 
-		if (mPlantHealth < 0)
+		if (mPlantHealth < 0 && !mApp->mGodMode)
 			Die();
 
 		UpdateReanim();

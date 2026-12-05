@@ -105,6 +105,10 @@ public:
 	bool							mInfiniteSun;			// 无限阳光（小游戏关自动禁用）
 	bool							mNoCooldown;			// 种植无冷却
 	bool							mFreePlanting;			// 种植不消耗阳光（独立于无限阳光，小游戏关也可用）
+	bool							mGodMode;				// 植物无敌（每帧回满血量）
+	bool							mPauseSpawning;			// 暂停刷怪
+	bool							mShowPlantCountdown;	// 显示植物倒计时（土豆地雷武装、攻击间隔等）
+	bool							mShowWavePrediction;	// 显示出怪预测（下一波僵尸类型）
 	// --- 网页控制面板 ---
 	bool							mWebControlEnabled;
 	std::string						mWebControlBind;

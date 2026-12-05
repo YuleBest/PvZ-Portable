@@ -83,6 +83,13 @@ private:
 	std::atomic<int>		mPendingInfiniteSun{-1};
 	std::atomic<int>		mPendingNoCooldown{-1};
 	std::atomic<int>		mPendingFreePlanting{-1};
+	std::atomic<int>		mPendingGodMode{-1};
+	std::atomic<int>		mPendingPauseSpawn{-1};
+	std::atomic<int>		mPendingPlantCountdown{-1};
+	std::atomic<int>		mPendingWavePrediction{-1};
+	// 一次性动作：-1 无请求，1 触发一次
+	std::atomic<int>		mPendingWinLevel{-1};
+	std::atomic<int>		mPendingClearZombies{-1};
 
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
@@ -94,6 +101,10 @@ private:
 	std::atomic<bool>	mInfiniteSun{false};
 	std::atomic<bool>	mNoCooldown{false};
 	std::atomic<bool>	mFreePlanting{false};
+	std::atomic<bool>	mGodMode{false};
+	std::atomic<bool>	mPauseSpawning{false};
+	std::atomic<bool>	mShowPlantCountdown{false};
+	std::atomic<bool>	mShowWavePrediction{false};
 	std::atomic<bool>	mSunScoreMode{false};		// 当前是否处于把阳光当分数的小游戏
 };
 

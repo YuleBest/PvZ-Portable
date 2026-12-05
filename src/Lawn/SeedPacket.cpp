@@ -691,7 +691,8 @@ void SeedPacket::Draw(Graphics* g)
 			std::string aTimeStr = std::format("{}.{}s", aTenths / 10, aTenths % 10);
 
 			int aCenterX = mOffsetX + mWidth / 2;
-			int aBaselineY = 50;	// 卡片内基线，位于成本数字上方
+			// 放在卡片中上部：基线 50 会与第一行植物的血条数值（约 y=59）重叠
+			int aBaselineY = 28;
 			for (int aDx = -1; aDx <= 1; aDx++)
 			{
 				for (int aDy = -1; aDy <= 1; aDy++)

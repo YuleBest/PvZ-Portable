@@ -164,6 +164,10 @@ LawnApp::LawnApp()
 	mInfiniteSun = false;
 	mNoCooldown = false;
 	mFreePlanting = false;
+	mGodMode = false;
+	mPauseSpawning = false;
+	mShowPlantCountdown = false;
+	mShowWavePrediction = false;
 	mWebControlEnabled = false;
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;

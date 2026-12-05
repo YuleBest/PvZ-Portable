@@ -366,11 +366,16 @@ public:
 	void							DrawDebugObjectRects(Graphics* g);
 	void							DrawHealthBars(Graphics* g);
 	void							DrawProjectileDamage(Graphics* g);
+	void							DrawPlantCountdowns(Graphics* g);
+	void							DrawWavePrediction(Graphics* g);
 	void							DrawDamageTexts(Graphics* g);
 	void							UpdateDamageTexts();
 	void							AddDamageText(float theX, float theY, int theAmount);
 	bool							IsSunScoreGameMode() const;
 	bool							IsFreePlantingActive() const;
+	bool							WinLevelNow();
+	bool							mGameModeIsNoWin() const;
+	void							ClearAllZombies();
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

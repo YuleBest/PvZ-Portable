@@ -251,6 +251,19 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingNoCooldown.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "freeplant", aValue))
 			mPendingFreePlanting.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "god", aValue))
+			mPendingGodMode.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "pausespawn", aValue))
+			mPendingPauseSpawn.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "plantcd", aValue))
+			mPendingPlantCountdown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "wavepred", aValue))
+			mPendingWavePrediction.store(aValue ? 1 : 0);
+		// 一次性动作：只要带参数就触发
+		if (FindIntParam(aQuery, "win", aValue) && aValue)
+			mPendingWinLevel.store(1);
+		if (FindIntParam(aQuery, "clear", aValue) && aValue)
+			mPendingClearZombies.store(1);
 
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 	}
@@ -293,6 +306,10 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"noCooldown\":" + std::string(mNoCooldown.load() ? "true" : "false");
 	aJson += ",\"freePlanting\":" + std::string(mFreePlanting.load() ? "true" : "false");
 	aJson += ",\"sunScoreMode\":" + std::string(mSunScoreMode.load() ? "true" : "false");
+	aJson += ",\"godMode\":" + std::string(mGodMode.load() ? "true" : "false");
+	aJson += ",\"pauseSpawning\":" + std::string(mPauseSpawning.load() ? "true" : "false");
+	aJson += ",\"plantCountdown\":" + std::string(mShowPlantCountdown.load() ? "true" : "false");
+	aJson += ",\"wavePrediction\":" + std::string(mShowWavePrediction.load() ? "true" : "false");
 	aJson += "}";
 	return aJson;
 }
@@ -343,6 +360,12 @@ input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
 .hint{color:#7a828e;font-size:12px;margin-top:8px}
 .off{color:#e05252}
 .warn{color:#e0a030;font-size:12px}
+.btn{flex:1;padding:9px 0;border:1px solid #3a404c;border-radius:8px;background:#2d323c;
+  color:#e6e8eb;font:inherit;cursor:pointer;transition:.12s}
+.btn:hover{background:#3a404c}
+.btn:active{transform:scale(.97)}
+.btn-warn{border-color:#7a4a2a;background:#3a2a20}
+.btn-warn:hover{background:#4a3426}
 </style>
 </head>
 <body>
@@ -392,12 +415,32 @@ input[type=range]{width:100%;margin:8px 0 4px;accent-color:#4caf50}
     <span>种植不消耗阳光</span>
     <label class="switch"><input type="checkbox" id="freeplant"><span class="slider"></span></label>
   </div>
+  <div class="row">
+    <span>植物无敌</span>
+    <label class="switch"><input type="checkbox" id="god"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>暂停刷怪</span>
+    <label class="switch"><input type="checkbox" id="pausespawn"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>植物倒计时</span>
+    <label class="switch"><input type="checkbox" id="plantcd"><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>出怪预测</span>
+    <label class="switch"><input type="checkbox" id="wavepred"><span class="slider"></span></label>
+  </div>
+  <div class="row" style="gap:8px">
+    <button id="btnClear" class="btn">清场</button>
+    <button id="btnWin" class="btn btn-warn">直接通关</button>
+  </div>
   <div class="row" style="display:block">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
       <span>倍速</span><span class="speed-val"><span id="speedVal">1</span>x</span>
     </div>
     <input type="range" id="speed" min="1" max="32" step="1" value="1">
-    <div class="hint">键盘 F1 - F9 仍然可用</div>
+    <div class="hint">键盘 F1 - F12 仍然可用</div>
   </div>
 </div>
 
@@ -416,6 +459,10 @@ function pushCooldown(){ set('cooldown=' + ($('cooldown').checked ? 1 : 0)); }
 function pushInfSun(){ set('infsun=' + ($('infsun').checked ? 1 : 0)); }
 function pushNoCd(){ set('nocd=' + ($('nocd').checked ? 1 : 0)); }
 function pushFreePlant(){ set('freeplant=' + ($('freeplant').checked ? 1 : 0)); }
+function pushGod(){ set('god=' + ($('god').checked ? 1 : 0)); }
+function pushPauseSpawn(){ set('pausespawn=' + ($('pausespawn').checked ? 1 : 0)); }
+function pushPlantCd(){ set('plantcd=' + ($('plantcd').checked ? 1 : 0)); }
+function pushWavePred(){ set('wavepred=' + ($('wavepred').checked ? 1 : 0)); }
 function pushSpeed(){ set('speed=' + $('speed').value); }
 
 $('auto').addEventListener('change', pushAuto);
@@ -426,6 +473,17 @@ $('cooldown').addEventListener('change', pushCooldown);
 $('infsun').addEventListener('change', pushInfSun);
 $('nocd').addEventListener('change', pushNoCd);
 $('freeplant').addEventListener('change', pushFreePlant);
+$('god').addEventListener('change', pushGod);
+$('pausespawn').addEventListener('change', pushPauseSpawn);
+$('plantcd').addEventListener('change', pushPlantCd);
+$('wavepred').addEventListener('change', pushWavePred);
+// 一次性动作：需要二次确认，避免误触
+$('btnClear').addEventListener('click', () => {
+  if (confirm('清场：杀死当前所有僵尸？')) set('clear=1');
+});
+$('btnWin').addEventListener('click', () => {
+  if (confirm('直接通关：立即结束本关？')) set('win=1');
+});
 $('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
 $('speed').addEventListener('change', pushSpeed);
 
@@ -447,6 +505,10 @@ async function poll(){
     if (document.activeElement !== $('infsun')) $('infsun').checked = s.infiniteSun;
     if (document.activeElement !== $('nocd'))   $('nocd').checked = s.noCooldown;
     if (document.activeElement !== $('freeplant')) $('freeplant').checked = s.freePlanting;
+    if (document.activeElement !== $('god'))       $('god').checked = s.godMode;
+    if (document.activeElement !== $('pausespawn')) $('pausespawn').checked = s.pauseSpawning;
+    if (document.activeElement !== $('plantcd'))   $('plantcd').checked = s.plantCountdown;
+    if (document.activeElement !== $('wavepred'))  $('wavepred').checked = s.wavePrediction;
     // 小游戏关提示：无限阳光在此关卡不会生效
     $('sunNote').textContent = (s.sunScoreMode && s.infiniteSun) ? '（本关已自动停用）' : '';
     if (document.activeElement !== $('speed')) {
@@ -531,6 +593,49 @@ void WebControlServer::PollCommands()
 		mFreePlanting.store(mApp->mFreePlanting);
 	}
 
+	int aGod = mPendingGodMode.exchange(-1);
+	if (aGod >= 0 && mApp)
+	{
+		mApp->mGodMode = (aGod != 0);
+		mGodMode.store(mApp->mGodMode);
+	}
+
+	int aPauseSpawn = mPendingPauseSpawn.exchange(-1);
+	if (aPauseSpawn >= 0 && mApp)
+	{
+		mApp->mPauseSpawning = (aPauseSpawn != 0);
+		mPauseSpawning.store(mApp->mPauseSpawning);
+	}
+
+	int aPlantCd = mPendingPlantCountdown.exchange(-1);
+	if (aPlantCd >= 0 && mApp)
+	{
+		mApp->mShowPlantCountdown = (aPlantCd != 0);
+		mShowPlantCountdown.store(mApp->mShowPlantCountdown);
+	}
+
+	int aWavePred = mPendingWavePrediction.exchange(-1);
+	if (aWavePred >= 0 && mApp)
+	{
+		mApp->mShowWavePrediction = (aWavePred != 0);
+		mShowWavePrediction.store(mApp->mShowWavePrediction);
+	}
+
+	// 一次性动作：必须在主线程执行
+	int aWin = mPendingWinLevel.exchange(-1);
+	if (aWin >= 0 && mApp && mApp->mBoard)
+	{
+		bool aOk = mApp->mBoard->WinLevelNow();
+		PvzpLogLn("Web: win level request {}", aOk ? "applied" : "rejected");
+	}
+
+	int aClear = mPendingClearZombies.exchange(-1);
+	if (aClear >= 0 && mApp && mApp->mBoard)
+	{
+		mApp->mBoard->ClearAllZombies();
+		PvzpLogLn("Web: clear zombies request applied");
+	}
+
 	// 同步键盘改动的状态回网页
 	if (mApp)
 	{
@@ -552,6 +657,14 @@ void WebControlServer::PollCommands()
 			mNoCooldown.store(mApp->mNoCooldown);
 		if (mFreePlanting.load() != mApp->mFreePlanting)
 			mFreePlanting.store(mApp->mFreePlanting);
+		if (mGodMode.load() != mApp->mGodMode)
+			mGodMode.store(mApp->mGodMode);
+		if (mPauseSpawning.load() != mApp->mPauseSpawning)
+			mPauseSpawning.store(mApp->mPauseSpawning);
+		if (mShowPlantCountdown.load() != mApp->mShowPlantCountdown)
+			mShowPlantCountdown.store(mApp->mShowPlantCountdown);
+		if (mShowWavePrediction.load() != mApp->mShowWavePrediction)
+			mShowWavePrediction.store(mApp->mShowWavePrediction);
 	}
 }
 
