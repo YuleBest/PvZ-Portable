@@ -111,7 +111,6 @@ jobs:
           pkgconf-pkg-config \
           pulseaudio-libs-devel \
           openssl-devel \
-          openssl-static \
           wayland-devel \
           zlib-devel \
           zlib-static
