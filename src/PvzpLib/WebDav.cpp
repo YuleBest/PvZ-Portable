@@ -16,17 +16,64 @@
 #include <map>
 #include <string>
 #include <sys/stat.h>
+
+// utime 是 POSIX 专有的，Windows 用 _utime + <sys/utime.h>
+#if defined(_WIN32)
+#include <sys/utime.h>
+#define PVZP_UTIME _utime
+using PvzpUtimeBuf = struct _utimbuf;
+#else
 #include <utime.h>
+#define PVZP_UTIME utime
+using PvzpUtimeBuf = struct utimbuf;
+#endif
 
 namespace
 {
-	// RFC 1123 时间（PROPFIND 返回的 getlastmodified）转 Unix 秒
+	// 公历日期转「距 1970-01-01 的天数」（Howard Hinnant 的 days_from_civil）
+	long long DaysFromCivil(int theYear, unsigned theMonth, unsigned theDay)
+	{
+		int aYear = theYear - (theMonth <= 2 ? 1 : 0);
+		const int anEra = (aYear >= 0 ? aYear : aYear - 399) / 400;
+		const unsigned aYoe = static_cast<unsigned>(aYear - anEra * 400);
+		const unsigned aDoy = (153u * (theMonth + (theMonth > 2 ? -3 : 9)) + 2u) / 5u + theDay - 1u;
+		const unsigned aDoe = aYoe * 365u + aYoe / 4u - aYoe / 100u + aDoy;
+		return static_cast<long long>(anEra) * 146097LL + static_cast<long long>(aDoe) - 719468LL;
+	}
+
+	// RFC 1123 时间（PROPFIND 返回的 getlastmodified）转 Unix 秒。
+	// strptime / timegm 是 POSIX 专有（MinGW 没有），这里手写解析
 	long long ParseHttpDate(const std::string& theText)
 	{
-		struct tm aTm{};
-		if (!strptime(theText.c_str(), "%a, %d %b %Y %H:%M:%S GMT", &aTm))
+		// 形如 "Sat, 05 Dec 2026 19:29:50 GMT"
+		size_t aComma = theText.find(',');
+		if (aComma == std::string::npos)
 			return 0;
-		return static_cast<long long>(timegm(&aTm));
+
+		int aDay = 0, aYear = 0, anHour = 0, aMinute = 0, aSecond = 0;
+		char aMonth[8] = {};
+		if (std::sscanf(theText.c_str() + aComma + 1, " %d %3s %d %d:%d:%d",
+				&aDay, aMonth, &aYear, &anHour, &aMinute, &aSecond) != 6)
+			return 0;
+
+		static constexpr const char* kMonths[] = {
+			"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+			"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+		};
+		unsigned aMonthNo = 0;
+		for (unsigned i = 0; i < 12; i++)
+		{
+			if (std::strcmp(aMonth, kMonths[i]) == 0)
+			{
+				aMonthNo = i + 1;
+				break;
+			}
+		}
+		if (aMonthNo == 0 || aDay < 1 || aDay > 31)
+			return 0;
+
+		long long aDays = DaysFromCivil(aYear, aMonthNo, static_cast<unsigned>(aDay));
+		return aDays * 86400LL + anHour * 3600LL + aMinute * 60LL + aSecond;
 	}
 
 	// 从 XML 片段里取标签内容（只处理本项目需要的简单情况）
@@ -106,12 +153,13 @@ namespace
 
 	// 把本地文件 mtime 设为指定时间。上传后云端时间是上传时刻，下载后
 	// 本地是写入时刻，不同步 mtime 的话下次比较会误判方向、来回传输
+	// 存档文件名都是 ASCII（user1.dat / cheats.cfg 等），窄字符串在 Windows 上也安全
 	bool SetLocalMTime(const std::string& thePath, long long theTime)
 	{
-		struct utimbuf aTimes{};
+		PvzpUtimeBuf aTimes{};
 		aTimes.actime = static_cast<time_t>(theTime);
 		aTimes.modtime = static_cast<time_t>(theTime);
-		return utime(thePath.c_str(), &aTimes) == 0;
+		return PVZP_UTIME(thePath.c_str(), &aTimes) == 0;
 	}
 
 	long long LocalMTime(const std::string& thePath)
