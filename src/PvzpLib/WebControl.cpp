@@ -274,6 +274,10 @@ void WebControlServer::HandleClient(int theSocketFd)
 		// 加金币：金额可指定，上限与游戏一致（PlayerInfo::AddCoins clamp 到 99999）
 		if (FindIntParam(aQuery, "addcoins", aValue) && aValue > 0)
 			mPendingAddCoins.store(std::min(aValue, 99999));
+		if (FindIntParam(aQuery, "cleargraves", aValue) && aValue)
+			mPendingClearGraves.store(1);
+		if (FindIntParam(aQuery, "stats", aValue))
+			mPendingStats.store(aValue ? 1 : 0);
 
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 	}
@@ -323,6 +327,7 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"unitNames\":" + std::string(mShowUnitNames.load() ? "true" : "false");
 	aJson += ",\"zombieSpeed\":" + std::string(mShowZombieSpeed.load() ? "true" : "false");
 	aJson += ",\"autoCoins\":" + std::string(mAutoCollectCoins.load() ? "true" : "false");
+	aJson += ",\"stats\":" + std::string(mShowStats.load() ? "true" : "false");
 	aJson += ",\"coins\":" + std::to_string(mPlayerCoins.load());
 	aJson += "}";
 	return aJson;
@@ -435,7 +440,7 @@ input[type=range]{
   font-variant-numeric:tabular-nums;padding:0 2px}
 
 /* 危险操作 */
-.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px}
+.actions{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:12px}
 .btn{
   min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--border);
   background:var(--muted);color:var(--fg);font:inherit;font-weight:600;
@@ -495,6 +500,8 @@ kbd{
     <span class="switch"><input type="checkbox" id="names"><span class="slider"></span></span></label>
   <label class="row"><span class="label">僵尸移速</span>
     <span class="switch"><input type="checkbox" id="zspeed"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">DPS 与阳光效率</span>
+    <span class="switch"><input type="checkbox" id="stats"><span class="slider"></span></span></label>
 </section>
 
 <section class="group">
@@ -534,9 +541,10 @@ kbd{
   <div class="actions">
     <button class="btn" id="btnCoins" type="button">+1000 金币</button>
     <button class="btn" id="btnClear" type="button">清场</button>
+    <button class="btn" id="btnGraves" type="button">清墓碑</button>
     <button class="btn danger" id="btnWin" type="button">直接通关</button>
   </div>
-  <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；直接通关会立即结束本关。后两者会弹窗确认。</p>
+  <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
 </section>
 
 <p class="hint" style="padding:0 2px">
@@ -553,13 +561,14 @@ const TOGGLES = [
   ['auto','auto'], ['bars','bars'], ['proj','proj'], ['dmgtext','dmgtext'],
   ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
   ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
-  ['names','names'], ['zspeed','zspeed'], ['autocoin','autocoin'],
+  ['names','names'], ['zspeed','zspeed'], ['autocoin','autocoin'], ['stats','stats'],
 ];
 const STATE_KEYS = {
   bars:'healthBars', proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
   infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
   pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
   auto:'autoSun', names:'unitNames', zspeed:'zombieSpeed', autocoin:'autoCoins',
+  stats:'stats',
 };
 
 async function send(params){
@@ -575,6 +584,9 @@ $('speed').addEventListener('change', () => send('speed=' + $('speed').value));
 $('btnCoins').addEventListener('click', () => send('addcoins=1000'));
 $('btnClear').addEventListener('click', () => {
   if (confirm('清场：杀死当前所有僵尸？')) send('clear=1');
+});
+$('btnGraves').addEventListener('click', () => {
+  if (confirm('清除所有墓碑与弹坑？')) send('cleargraves=1');
 });
 $('btnWin').addEventListener('click', () => {
   if (confirm('直接通关：立即结束本关？')) send('win=1');
@@ -770,6 +782,20 @@ void WebControlServer::PollCommands()
 		PvzpLogLn("Web: clear zombies request {}", aOk ? "applied" : "rejected");
 	}
 
+	int aStats = mPendingStats.exchange(-1);
+	if (aStats >= 0 && mApp)
+	{
+		mApp->mShowStats = (aStats != 0);
+		mShowStats.store(mApp->mShowStats);
+	}
+
+	int aClearGraves = mPendingClearGraves.exchange(-1);
+	if (aClearGraves >= 0)
+	{
+		bool aOk = mApp && mApp->mBoard && mApp->mBoard->ClearGravesAndCraters();
+		PvzpLogLn("Web: clear graves and craters request {}", aOk ? "applied" : "rejected");
+	}
+
 	// 同步键盘改动的状态回网页
 	if (mApp)
 	{
@@ -805,6 +831,8 @@ void WebControlServer::PollCommands()
 			mShowZombieSpeed.store(mApp->mShowZombieSpeed);
 		if (mAutoCollectCoins.load() != mApp->mAutoCollectCoins)
 			mAutoCollectCoins.store(mApp->mAutoCollectCoins);
+		if (mShowStats.load() != mApp->mShowStats)
+			mShowStats.store(mApp->mShowStats);
 	}
 }
 

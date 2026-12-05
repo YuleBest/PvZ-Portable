@@ -94,6 +94,8 @@ private:
 	std::atomic<int>		mPendingWinLevel{-1};
 	std::atomic<int>		mPendingClearZombies{-1};
 	std::atomic<int>		mPendingAddCoins{-1};
+	std::atomic<int>		mPendingClearGraves{-1};
+	std::atomic<int>		mPendingStats{-1};
 
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
@@ -112,6 +114,7 @@ private:
 	std::atomic<bool>	mShowUnitNames{false};
 	std::atomic<bool>	mShowZombieSpeed{false};
 	std::atomic<bool>	mAutoCollectCoins{false};
+	std::atomic<bool>	mShowStats{false};
 	std::atomic<bool>	mSunScoreMode{false};		// 当前是否处于把阳光当分数的小游戏
 	std::atomic<int>		mPlayerCoins{0};			// 玩家金币总数（网页展示）
 };

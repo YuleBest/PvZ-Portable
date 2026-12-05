@@ -112,6 +112,7 @@ public:
 	bool							mShowUnitNames;			// 显示植物与僵尸名称
 	bool							mShowZombieSpeed;		// 显示僵尸移动速度
 	bool							mAutoCollectCoins;		// 自动捡金币
+	bool							mShowStats;				// 显示 DPS 与阳光产出效率
 	// --- 网页控制面板 ---
 	bool							mWebControlEnabled;
 	std::string						mWebControlBind;

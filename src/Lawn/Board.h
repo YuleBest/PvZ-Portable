@@ -145,6 +145,19 @@ public:
 		int						mLife;		// 总寿命 tick 数
 	};
 	std::vector<DamageText>			mDamageTexts;
+
+	// DPS 与阳光效率统计：按 tick 分桶的定长环形缓冲。
+	// 必须放在 mPaused 之前——SaveGame 的 legacy 原始字节同步区间是
+	// [&mPaused, Board 末尾]，加在它之后会让老存档读取失败
+	static constexpr int			STAT_WINDOW_TICKS = 500;	// 5 游戏秒
+	static constexpr int			STAT_SLOTS = 512;
+	struct StatBucket
+	{
+		uint32_t				mTick;		// 该桶对应的时间；0 表示空
+		int32_t					mDamage;
+		int32_t					mSun;
+	};
+	StatBucket						mStatBuckets[STAT_SLOTS];
 	std::unique_ptr<CursorObject>		mCursorObject;
 	std::unique_ptr<CursorPreview>		mCursorPreview;
 	std::unique_ptr<MessageWidget>		mAdvice;
@@ -372,12 +385,19 @@ public:
 	void							DrawDamageTexts(Graphics* g);
 	void							UpdateDamageTexts();
 	void							AddDamageText(float theX, float theY, int theAmount);
+	void							RecordDamage(int theAmount);
+	void							RecordSun(int theAmount);
+	void							ResetStats();
+	int								SumRecentDamage() const;
+	int								SumRecentSun() const;
+	void							DrawStatsPanel(Graphics* g);
 	bool							IsSunScoreGameMode() const;
 	bool							IsFreePlantingActive() const;
 	bool							WinLevelNow();
 	bool							mGameModeIsNoWin() const;
 	void							ClearAllZombies();
 	bool							AddPlayerCoins(int theAmount);
+	bool							ClearGravesAndCraters();
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

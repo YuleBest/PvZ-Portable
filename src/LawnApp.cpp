@@ -171,6 +171,7 @@ LawnApp::LawnApp()
 	mShowUnitNames = false;
 	mShowZombieSpeed = false;
 	mAutoCollectCoins = false;
+	mShowStats = false;
 	mWebControlEnabled = false;
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;

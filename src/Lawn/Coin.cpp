@@ -439,6 +439,11 @@ void Coin::ScoreCoin()
 	{
 		int aSunValue = GetSunValue();
 		mBoard->AddSunMoney(aSunValue);
+		// 阳光产出统计：在这里记名义产出，而不是监听 AddSunMoney——后者会被
+		// 作弊键 0/9 调用把 999999 记进去；也不能用 mSunMoney 差值，它有 9990
+		// 上限，满阳光时捡 25 的差值是 0
+		if (mBoard)
+			mBoard->RecordSun(aSunValue);
 	}
 	else if (IsMoney())
 	{

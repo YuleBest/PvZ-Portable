@@ -7977,6 +7977,11 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags)
 	if (mZombiePhase == ZombiePhase::PHASE_JACK_IN_THE_BOX_POPPING || IsDeadOrDying())
 		return;
 
+	// DPS 统计：按四个血池（本体/头盔/护盾/飞行）命中前后的总血量差记账，
+	// 这样护盾与头盔吸收都计入，与伤害飘字口径一致。在函数入口统一记录可覆盖
+	// 子弹、溅射、地刺、窝瓜、玉米炮等所有调用方
+	int aHealthBefore = mBodyHealth + mHelmHealth + mShieldHealth + mFlyingHealth;
+
 	int aDamageRemaining = theDamage;
 
 	if (IsFlying())
@@ -7999,6 +8004,10 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags)
 	{
 		TakeBodyDamage(aDamageRemaining, theDamageFlags);
 	}
+
+	int aHealthAfter = mBodyHealth + mHelmHealth + mShieldHealth + mFlyingHealth;
+	if (mBoard && aHealthAfter < aHealthBefore)
+		mBoard->RecordDamage(aHealthBefore - aHealthAfter);
 }
 
 float Zombie::GetPosYBasedOnRow(int theRow)

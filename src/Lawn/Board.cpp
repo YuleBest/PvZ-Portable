@@ -189,6 +189,7 @@ Board::Board(LawnApp* theApp)
 	mBackground = BackgroundType::BACKGROUND_1_DAY;
 	mMainCounter = 0;
 	mBoardUpdateCounter = 0;
+	ResetStats();
 	mTutorialState = TutorialState::TUTORIAL_OFF;
 	mTutorialTimer = -1;
 	mTutorialParticleID = ParticleSystemID::PARTICLESYSTEMID_NULL;
@@ -1327,6 +1328,7 @@ void Board::InitLevel()
 {
 	mMainCounter = 0;
 	mBoardUpdateCounter = 0;
+	ResetStats();
 	mEnableGraveStones = false;
 	mSodPosition = 0;
 	mPrevBoardResult = mApp->mBoardResult;
@@ -7562,6 +7564,7 @@ void Board::DrawUITop(Graphics* g)
 	DrawPlantCountdowns(g);
 	DrawWavePrediction(g);
 	DrawUnitNames(g);
+	DrawStatsPanel(g);
 }
 
 void Board::Draw(Graphics* g)
@@ -7728,6 +7731,10 @@ void Board::DrawPlantCountdowns(Graphics* g)
 		// 睡眠中的植物计数器冻结，显示会卡住
 		if (aPlant->mIsAsleep)
 			continue;
+		// 禅境花园/智慧树里 UpdateAbilities 早退，所有计数器都不递减，
+		// 显示会冻结在初始值（如阳光菇成长恒为 120.0s）
+		if (!aPlant->IsInPlay())
+			continue;
 
 		// mStateCountdown / mLaunchCounter 是多植物共用的字段，必须同时判断类型与状态
 		int aTicks = -1;
@@ -7796,11 +7803,29 @@ void Board::DrawPlantCountdowns(Graphics* g)
 
 		case SeedType::SEED_SUNFLOWER:
 		case SeedType::SEED_TWINSUNFLOWER:
-		case SeedType::SEED_SUNSHROOM:
 		case SeedType::SEED_MARIGOLD:
 			// 生产植物：距下次产出
 			aTicks = aPlant->mLaunchCounter;
 			aColor = Color(255, 235, 120);
+			break;
+
+		case SeedType::SEED_SUNSHROOM:
+			// 阳光菇有两个并行计时：mStateCountdown 是成长（120 秒），
+			// mLaunchCounter 是产阳光。小状态优先显示成长倒计时
+			if (aState == PlantState::STATE_SUNSHROOM_SMALL)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(150, 255, 200);
+			}
+			else if (aState == PlantState::STATE_SUNSHROOM_GROWING)
+			{
+				aTicks = -1;	// 成长动画期间没有可读计时
+			}
+			else
+			{
+				aTicks = aPlant->mLaunchCounter;
+				aColor = Color(255, 235, 120);
+			}
 			break;
 
 		case SeedType::SEED_SCAREDYSHROOM:
@@ -7835,10 +7860,11 @@ void Board::DrawUnitNames(Graphics* g)
 		return;
 
 	// 顶部 UI 占位：种子栏 y=0..87（x 10..456），菜单按钮 x 681..798、y -10..36。
-	// 头顶文字在第 0 行会落进这些区域，需要下压到种子栏下方
+	// 头顶文字在第 0 行会落进这些区域，需要下压；草坪中部的最小值也要留够字形高度，
+	// 否则气球/巨人等 rect 顶部很低的僵尸，文字基线会落在屏幕外被裁掉
 	auto ClampTop = [](int theY, int theX) -> int
 	{
-		int aMin = 0;
+		int aMin = 14;		// 文字基线下限，保证字形完整显示
 		if (theX >= 10 && theX <= 456)
 			aMin = 92;		// 种子栏下方
 		else if (theX >= 681 && theX <= 798)
@@ -7892,13 +7918,18 @@ void Board::DrawUnitNames(Graphics* g)
 		Rect aRect = aZombie->GetZombieRect();
 		int aX = aRect.mX + aRect.mWidth / 2;
 
+		// 先定名称位置，移速固定在其上方 13 像素。两行各自 clamp 会在都触底时重叠，
+		// 所以以名称为基准向上排；名称下限要留出上面那行的空间（14 + 13）
+		int aNameY = ClampTop(aRect.mY - 34, aX);
+		if (mApp->mShowUnitNames && mApp->mShowZombieSpeed)
+			aNameY = std::max(aNameY, 27);	// 移速行才能落在 14 以上
+
 		if (mApp->mShowUnitNames)
 		{
 			std::string aKey = std::format("[{}]", aDef.mZombieName);
 			std::string_view aName = PvzpStringTryTranslate(aKey).value_or(aDef.mZombieName);
 			// 血条 -8、血量数值 -21，名称放 -34（原先用 -21 会与血量数值重叠）
-			int aY = ClampTop(aRect.mY - 34, aX);
-			PvzpDrawOutlinedString(g, aName, aX, aY, Sexy::FONT_PICO129, Color(255, 200, 200));
+			PvzpDrawOutlinedString(g, aName, aX, aNameY, Sexy::FONT_PICO129, Color(255, 200, 200));
 		}
 
 		if (mApp->mShowZombieSpeed)
@@ -7914,10 +7945,128 @@ void Board::DrawUnitNames(Graphics* g)
 				aSpeed *= 0.4f;
 
 			std::string aText = std::format("{:.2f}格/s", aSpeed);
-			int aY = ClampTop(aRect.mY - (mApp->mShowUnitNames ? 47 : 34), aX);
-			PvzpDrawOutlinedString(g, aText, aX, aY, Sexy::FONT_PICO129, Color(160, 255, 180));
+			// 同时显示名称时上移一行，否则与名称同高
+			int aSpeedY = mApp->mShowUnitNames ? aNameY - 13 : aNameY;
+			PvzpDrawOutlinedString(g, aText, aX, aSpeedY, Sexy::FONT_PICO129, Color(160, 255, 180));
 		}
 	}
+}
+
+void Board::ResetStats()
+{
+	for (StatBucket& aBucket : mStatBuckets)
+	{
+		aBucket.mTick = 0;
+		aBucket.mDamage = 0;
+		aBucket.mSun = 0;
+	}
+}
+
+void Board::RecordDamage(int theAmount)
+{
+	if (theAmount <= 0)
+		return;
+
+	uint32_t aSlot = mMainCounter % STAT_SLOTS;
+	if (mStatBuckets[aSlot].mTick != mMainCounter)
+	{
+		mStatBuckets[aSlot].mTick = mMainCounter;
+		mStatBuckets[aSlot].mDamage = 0;
+		mStatBuckets[aSlot].mSun = 0;
+	}
+	mStatBuckets[aSlot].mDamage += theAmount;
+}
+
+void Board::RecordSun(int theAmount)
+{
+	if (theAmount <= 0)
+		return;
+
+	uint32_t aSlot = mMainCounter % STAT_SLOTS;
+	if (mStatBuckets[aSlot].mTick != mMainCounter)
+	{
+		mStatBuckets[aSlot].mTick = mMainCounter;
+		mStatBuckets[aSlot].mDamage = 0;
+		mStatBuckets[aSlot].mSun = 0;
+	}
+	mStatBuckets[aSlot].mSun += theAmount;
+}
+
+int Board::SumRecentDamage() const
+{
+	int aSum = 0;
+	for (const StatBucket& aBucket : mStatBuckets)
+	{
+		// 无符号减法处理 mMainCounter 回绕；mTick 为 0 表示空桶
+		if (aBucket.mTick != 0 && mMainCounter - aBucket.mTick <= STAT_WINDOW_TICKS)
+			aSum += aBucket.mDamage;
+	}
+	return aSum;
+}
+
+int Board::SumRecentSun() const
+{
+	int aSum = 0;
+	for (const StatBucket& aBucket : mStatBuckets)
+	{
+		if (aBucket.mTick != 0 && mMainCounter - aBucket.mTick <= STAT_WINDOW_TICKS)
+			aSum += aBucket.mSun;
+	}
+	return aSum;
+}
+
+void Board::DrawStatsPanel(Graphics* g)
+{
+	if (!mApp->mShowStats || !Sexy::FONT_PICO129)
+		return;
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return;
+
+	// 窗口 500 tick = 5 游戏秒。用游戏时间而非真实时间，倍速下数值才可比
+	float aDps = static_cast<float>(SumRecentDamage()) / 5.0f;
+	// 阳光产出效率按分钟计：5 秒窗口换算到 60 秒
+	float aSunPerMin = static_cast<float>(SumRecentSun()) / 5.0f * 60.0f;
+
+	const int aPanelX = 610;
+	const int aPanelY = 40;
+	const int aPanelW = 180;
+	const int aPanelH = 30;
+
+	g->SetColor(Color(0, 0, 0, 150));
+	g->FillRect(aPanelX, aPanelY, aPanelW, aPanelH);
+
+	// 「秒」字不在字形表里，单位用 s / min
+	PvzpDrawOutlinedString(g, std::format("{:.1f} DPS", aDps),
+		aPanelX + aPanelW / 2, aPanelY + 11, Sexy::FONT_PICO129, Color(255, 235, 80));
+	PvzpDrawOutlinedString(g, std::format("{:.1f} 阳光/min", aSunPerMin),
+		aPanelX + aPanelW / 2, aPanelY + 24, Sexy::FONT_PICO129, Color(180, 255, 180));
+}
+
+bool Board::ClearGravesAndCraters()
+{
+	// 只在正常游戏进行中可用，避免与开场墓碑升起演出交错
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return false;
+
+	int aCleared = 0;
+	for (GridItem* aGridItem : mGridItems)
+	{
+		if (aGridItem->mDead)
+			continue;
+		// mGridItems 里还有梯子、耙子、传送门、惊吓罐等，必须严格按类型过滤
+		if (aGridItem->mGridItemType == GridItemType::GRIDITEM_GRAVESTONE)
+		{
+			aGridItem->GridItemDie();	// 只标死，槽位由 ProcessDeleteQueue 回收
+			mGravesCleared++;
+			aCleared++;
+		}
+		else if (aGridItem->mGridItemType == GridItemType::GRIDITEM_CRATER)
+		{
+			aGridItem->GridItemDie();
+			aCleared++;
+		}
+	}
+	return aCleared > 0;
 }
 
 bool Board::AddPlayerCoins(int theAmount)
