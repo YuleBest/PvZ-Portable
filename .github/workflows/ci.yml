@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      linux_only:
+        description: 'Only build the Linux static target (skips all other platforms)'
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,6 +29,7 @@ env:
 jobs:
   build-archlinux:
     name: Build for Arch Linux (x86_64)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -88,6 +94,7 @@ jobs:
       run: |
         dnf install -y \
           alsa-lib-devel \
+          ccache \
           libdecor-devel \
           libXcursor-devel \
           libXext-devel \
@@ -105,6 +112,14 @@ jobs:
           wayland-devel \
           zlib-devel \
           zlib-static
+
+    - name: Restore ccache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/ccache
+        key: linux-static-ccache-v1-${{ github.sha }}
+        restore-keys: |
+          linux-static-ccache-v1-
 
     - name: Resolve Dep Versions
       run: |
@@ -297,6 +312,8 @@ jobs:
         cmake -G Ninja -B build \
           -DCMAKE_BUILD_TYPE=Release \
           -DBUILD_STATIC=ON \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
           -DCMAKE_PREFIX_PATH="$HOME/pvz-deps"
         cmake --build build
@@ -304,6 +321,12 @@ jobs:
         mkdir -p dist
         cp build/pvz-portable dist/
         strip dist/pvz-portable
+
+    - name: Save ccache
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/ccache
+        key: linux-static-ccache-v1-${{ github.sha }}
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
@@ -313,6 +336,7 @@ jobs:
 
   build-windows-msys2-ucrt64:
     name: Build for Windows (MSYS2 UCRT64)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -353,6 +377,7 @@ jobs:
 
   build-windows-msvc-x64:
     name: Build for Windows (MSVC x64)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: windows-latest
     env:
       CFLAGS: /GL
@@ -408,6 +433,7 @@ jobs:
   # 32-bit coverage build: catches pointer-size/alignment assumptions.
   build-windows-msvc-x86:
     name: Build for Windows (MSVC x86)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: windows-latest
     env:
       CFLAGS: /GL
@@ -592,6 +618,7 @@ jobs:
 
   build-macos:
     name: Build for macOS (aarch64)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: macos-latest
     steps:
     - uses: actions/checkout@v6
@@ -634,6 +661,7 @@ jobs:
 
   build-android:
     name: Build for Android (arm64-v8a)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -729,6 +757,7 @@ jobs:
 
   build-ios:
     name: Build for iOS (arm64)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: macos-latest
     env:
       IOS_DEPLOY_TARGET: "16.4"
@@ -792,6 +821,7 @@ jobs:
 
   build-wasm:
     name: Build for WebAssembly (Emscripten)
+    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
