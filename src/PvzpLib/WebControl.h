@@ -17,6 +17,9 @@
 #include <string>
 #include <thread>
 
+#include "AiClient.h"
+#include "WebDav.h"
+
 class LawnApp;
 
 // 主线程发布的状态快照（网页只读这些原子量）
@@ -56,6 +59,17 @@ public:
 	// 以下两个由主线程调用
 	void				PollCommands();		// 消费网页发来的开关/倍速请求
 	void				PublishState();		// 发布游戏状态快照
+
+	// 配置持久化（主线程调用）：开关、倍速与 AI 配置存到 savedir 下的
+	// cheats.cfg，避免每次启动重新设置
+	void				LoadConfig();
+	void				SaveConfig();
+	std::string			BuildConfigText();
+
+	// WebDAV：启动同步（工作线程）与等待结束（Stop 时用）
+	bool				StartSync();
+	void				SyncWorkerLoop();
+	void				StopSync();
 
 private:
 	void				ServerLoop();
@@ -123,6 +137,29 @@ private:
 	std::mutex				mLineupMutex;
 	std::string				mLineupJson = "{\"available\":false}";
 	int						mLineupKey = -1;
+
+	// AI 推荐：配置存在内存里（不落盘，避免 API key 明文写入 registry.regemu），
+	// 请求由 AiClient 的工作线程执行
+	AiClient				mAi;
+
+	// WebDAV 同步（独立工作线程，避免阻塞网页服务）
+	WebDavConfig			mWebDav;
+	std::thread				mSyncThread;
+	std::atomic<bool>		mSyncStopRequested{false};
+	std::atomic<bool>		mSyncBusy{false};
+	std::atomic<int>		mSyncStatus{0};		// 0 idle / 1 running / 2 done / 3 error
+	std::mutex				mSyncMutex;
+	std::string				mSyncResult;
+	std::string				mSyncError;
+	std::mutex				mWebDavMutex;		// 保护 mWebDav 配置
+
+	std::string				mConfigPath;
+	std::string				mLastSavedConfig;	// 上次写盘的内容，内容没变就不重复写
+	std::mutex				mAiConfigMutex;
+	std::string				mAiBaseUrl;
+	std::string				mAiApiKey;
+	std::string				mAiModel;
+	std::string				mAiEffort;
 };
 
 extern WebControlServer* gWebControl;

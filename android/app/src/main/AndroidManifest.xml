@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     android:installLocation="auto">
 
+    <!-- 网页控制面板需要建立 socket 监听；没有此权限 socket() 会直接失败 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- OpenGL ES 2.0 -->
     <uses-feature
         android:glEsVersion="0x00020000"

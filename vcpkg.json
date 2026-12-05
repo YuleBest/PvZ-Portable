@@ -3,6 +3,7 @@
     "libjpeg-turbo",
     "libopenmpt",
     "libpng",
+    "openssl",
     "sdl3",
     "sdl3-mixer",
     "zlib"
