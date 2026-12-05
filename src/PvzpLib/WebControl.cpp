@@ -1813,9 +1813,12 @@ void WebControlServer::PublishState()
 	// 阵容 JSON 只在关卡变化时重建，避免每帧重复生成
 	int aLineupKey = static_cast<int>(mApp->mGameMode) * 10000 + aBoard->mLevel * 10 +
 		(mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO ? 1 : 0);
-	if (aLineupKey != mLineupKey)
+	// 在种子选择界面买槽位升级时关卡号不变，必须把槽位数也算进 key
+	int aLineupSlots = aBoard->mSeedBank ? aBoard->mSeedBank->mNumPackets : 0;
+	if (aLineupKey != mLineupKey || aLineupSlots != mLineupSlots)
 	{
 		mLineupKey = aLineupKey;
+		mLineupSlots = aLineupSlots;
 		std::string aLineup = PvzpBuildLineupJson(aBoard);
 		std::lock_guard<std::mutex> aLock(mLineupMutex);
 		mLineupJson = std::move(aLineup);

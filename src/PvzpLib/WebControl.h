@@ -137,6 +137,7 @@ private:
 	std::mutex				mLineupMutex;
 	std::string				mLineupJson = "{\"available\":false}";
 	int						mLineupKey = -1;
+	int						mLineupSlots = -1;	// 槽位数变化（关卡介绍里买升级）也要重建
 
 	// AI 推荐：配置存在内存里（不落盘，避免 API key 明文写入 registry.regemu），
 	// 请求由 AiClient 的工作线程执行
