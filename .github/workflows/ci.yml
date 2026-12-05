@@ -46,6 +46,7 @@ jobs:
           libopenmpt \
           libpng \
           ninja \
+          openssl \
           sdl3 \
           sdl3_mixer \
           sudo
@@ -109,6 +110,8 @@ jobs:
           pipewire-devel \
           pkgconf-pkg-config \
           pulseaudio-libs-devel \
+          openssl-devel \
+          openssl-static \
           wayland-devel \
           zlib-devel \
           zlib-static
@@ -355,6 +358,7 @@ jobs:
           mingw-w64-ucrt-x86_64-libopenmpt
           mingw-w64-ucrt-x86_64-libpng
           mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-openssl
           mingw-w64-ucrt-x86_64-sdl3
           mingw-w64-ucrt-x86_64-sdl3-mixer
 
@@ -634,11 +638,14 @@ jobs:
           libopenmpt \
           libpng \
           ninja \
+          openssl@3 \
           sdl3 \
           sdl3_mixer
 
     - name: Build PvZ-Portable
       run: |
+        # brew 的 openssl@3 是 keg-only，不在默认搜索路径
+        export OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
         mkdir build
         cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
         cmake --build build

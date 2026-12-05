@@ -11,6 +11,7 @@
 #include "../Lawn/Board.h"
 #include "../Lawn/System/PlayerInfo.h"
 #include "Lineup.h"
+#include "AiClient.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -33,8 +34,52 @@ WebControlServer* gWebControl = nullptr;
 
 namespace
 {
-	constexpr int		kMaxRequestBytes = 8192;
+	constexpr int		kMaxRequestBytes = 65536;	// POST body（AI 配置）需要更大上限
 	constexpr int		kPollTimeoutMs = 200;
+
+	// 从 JSON body 里取字符串字段，例如 {"model":"gpt-4o"}
+	// 只处理简单的 "key":"value" 形式，值里允许转义引号
+	bool FindJsonString(const std::string& theBody, const char* theName, std::string& theOut)
+	{
+		std::string aKey = std::string("\"") + theName + "\":";
+		size_t aPos = theBody.find(aKey);
+		if (aPos == std::string::npos)
+			return false;
+		aPos += aKey.size();
+		while (aPos < theBody.size() && (theBody[aPos] == ' ' || theBody[aPos] == '\t'))
+			aPos++;
+		if (aPos >= theBody.size() || theBody[aPos] != '"')
+			return false;
+		aPos++;
+
+		std::string aValue;
+		while (aPos < theBody.size())
+		{
+			char aChar = theBody[aPos++];
+			if (aChar == '"')
+			{
+				theOut = aValue;
+				return true;
+			}
+			if (aChar == '\\' && aPos < theBody.size())
+			{
+				char anEsc = theBody[aPos++];
+				switch (anEsc)
+				{
+				case 'n': aValue += '\n'; break;
+				case 't': aValue += '\t'; break;
+				case 'r': aValue += '\r'; break;
+				case '"': aValue += '"'; break;
+				case '\\': aValue += '\\'; break;
+				case '/': aValue += '/'; break;
+				default: aValue += anEsc; break;
+				}
+				continue;
+			}
+			aValue += aChar;
+		}
+		return false;
+	}
 
 	// 从查询串里取整型参数值，例如 "?speed=8&auto=1"
 	bool FindIntParam(const std::string& theQuery, const char* theName, int& theOut)
@@ -197,8 +242,27 @@ void WebControlServer::HandleClient(int theSocketFd)
 		if (aRead <= 0)
 			break;
 		aRequest.append(aBuffer, static_cast<size_t>(aRead));
-		if (aRequest.find("\r\n\r\n") != std::string::npos)
-			break;
+		size_t aHeaderEnd = aRequest.find("\r\n\r\n");
+		if (aHeaderEnd != std::string::npos)
+		{
+			// 有 body 时要按 Content-Length 读完，不能只等头部结束
+			size_t aContentLength = 0;
+			std::string aHeaders = aRequest.substr(0, aHeaderEnd);
+			std::string aLower = aHeaders;
+			std::transform(aLower.begin(), aLower.end(), aLower.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			size_t aPos = aLower.find("content-length:");
+			if (aPos != std::string::npos)
+			{
+				try { aContentLength = std::stoul(aHeaders.substr(aPos + 15)); }
+				catch (...) { aContentLength = 0; }
+			}
+			if (aContentLength == 0)
+				break;
+			size_t aBodyHave = aRequest.size() - (aHeaderEnd + 4);
+			if (aBodyHave >= aContentLength)
+				break;
+		}
 	}
 
 	if (aRequest.empty())
@@ -215,6 +279,13 @@ void WebControlServer::HandleClient(int theSocketFd)
 	std::string aTarget = aRequest.substr(aSpace + 1, aSecondSpace - aSpace - 1);
 	std::string aPath = aTarget;
 	std::string aQuery;
+	// 请求体（POST JSON）
+	std::string aBody;
+	{
+		size_t aHeaderEnd = aRequest.find("\r\n\r\n");
+		if (aHeaderEnd != std::string::npos)
+			aBody = aRequest.substr(aHeaderEnd + 4);
+	}
 	size_t aQuestion = aTarget.find('?');
 	if (aQuestion != std::string::npos)
 	{
@@ -231,6 +302,102 @@ void WebControlServer::HandleClient(int theSocketFd)
 	else if (aPath == "/api/state")
 	{
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", BuildStateJson());
+	}
+	else if (aPath == "/api/ai/config")
+	{
+		// 配置只存内存，不写 registry.regemu（明文落盘有泄露风险）
+		std::string aBaseUrl, anApiKey, aModel, anEffort;
+		FindJsonString(aBody, "baseUrl", aBaseUrl);
+		FindJsonString(aBody, "apiKey", anApiKey);
+		FindJsonString(aBody, "model", aModel);
+		FindJsonString(aBody, "effort", anEffort);
+		{
+			std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+			if (!aBaseUrl.empty())
+				mAiBaseUrl = aBaseUrl;
+			if (!anApiKey.empty())
+				mAiApiKey = anApiKey;
+			if (!aModel.empty())
+				mAiModel = aModel;
+			mAiEffort = anEffort;
+		}
+		// 不回显 apiKey
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8",
+			std::format("{{\"ok\":true,\"hasKey\":{},\"baseUrl\":\"{}\",\"model\":\"{}\"}}",
+				anApiKey.empty() ? "false" : "true",
+				PvzpJsonEscape(aBaseUrl), PvzpJsonEscape(aModel)));
+	}
+	else if (aPath == "/api/ai/recommend")
+	{
+		// 配置可以随请求一起发（不落盘）；已提交过请求时拒绝
+		std::string aBaseUrl, anApiKey, aModel, anEffort;
+		FindJsonString(aBody, "baseUrl", aBaseUrl);
+		FindJsonString(aBody, "apiKey", anApiKey);
+		FindJsonString(aBody, "model", aModel);
+		FindJsonString(aBody, "effort", anEffort);
+		{
+			std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+			if (!aBaseUrl.empty())
+				mAiBaseUrl = aBaseUrl;
+			if (!anApiKey.empty())
+				mAiApiKey = anApiKey;
+			if (!aModel.empty())
+				mAiModel = aModel;
+			if (!aBaseUrl.empty() || !anApiKey.empty() || !aModel.empty())
+				mAiEffort = anEffort;
+		}
+
+		AiConfig aConfig;
+		{
+			std::lock_guard<std::mutex> aLock(mAiConfigMutex);
+			aConfig.mBaseUrl = mAiBaseUrl;
+			aConfig.mApiKey = mAiApiKey;
+			aConfig.mModel = mAiModel;
+			aConfig.mEffort = mAiEffort;
+		}
+		std::string aLineup;
+		{
+			std::lock_guard<std::mutex> aLock(mLineupMutex);
+			aLineup = mLineupJson;
+		}
+
+		std::string aErr;
+		if (aConfig.mBaseUrl.empty() || aConfig.mApiKey.empty() || aConfig.mModel.empty())
+			aErr = "请先填写 API 地址、Key 和模型";
+		else if (aLineup.find("\"available\":true") == std::string::npos)
+			aErr = "当前不在关卡中，无法获取阵容数据";
+		else if (!mAi.StartRequest(aConfig, aLineup))
+			aErr = "已有请求在进行中";
+
+		if (!aErr.empty())
+			aResponse = BuildResponse(400, "Bad Request", "application/json; charset=utf-8",
+				std::format("{{\"ok\":false,\"error\":\"{}\"}}", PvzpJsonEscape(aErr)));
+		else
+			aResponse = BuildResponse(202, "Accepted", "application/json; charset=utf-8",
+				"{\"ok\":true,\"status\":\"running\"}");
+	}
+	else if (aPath == "/api/ai/state")
+	{
+		AiStatus aStatus = mAi.GetStatus();
+		const char* aStatusStr = "idle";
+		switch (aStatus)
+		{
+		case AiStatus::RUNNING:	aStatusStr = "running"; break;
+		case AiStatus::DONE:	aStatusStr = "done"; break;
+		case AiStatus::ERROR:	aStatusStr = "error"; break;
+		default:				aStatusStr = "idle"; break;
+		}
+		std::string aJson = std::format("{{\"status\":\"{}\"", aStatusStr);
+		if (aStatus == AiStatus::DONE)
+			aJson += ",\"result\":" + mAi.GetResult();
+		else if (aStatus == AiStatus::ERROR)
+			aJson += std::format(",\"error\":\"{}\"", PvzpJsonEscape(mAi.GetError()));
+		// 思考过程可能很长，前端自行截断
+		std::string aReasoning = mAi.GetReasoning();
+		if (!aReasoning.empty())
+			aJson += std::format(",\"reasoning\":\"{}\"", PvzpJsonEscape(aReasoning));
+		aJson += "}";
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aJson);
 	}
 	else if (aPath == "/api/lineup")
 	{
@@ -397,6 +564,40 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
 .chip.z{background:#2a1f2e;border-color:#4a3350}
 .chip.p{background:#1f2a24;border-color:#33503d}
 .empty{color:var(--fg-muted);font-size:12px;padding:4px 0}
+
+/* AI 推荐 */
+.field{margin-bottom:8px}
+.field label{display:block;font-size:11px;color:var(--fg-muted);margin-bottom:3px}
+.field input{
+  width:100%;min-height:40px;padding:0 10px;border-radius:8px;
+  border:1px solid var(--border);background:var(--muted);color:var(--fg);
+  font:inherit;font-size:16px;  /* 16px 避免 iOS 聚焦时缩放 */
+}
+.field input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.ai-status{font-size:12px;color:var(--fg-muted);margin:8px 0 4px;min-height:18px}
+.ai-status.run{color:var(--warn)}
+.ai-status.err{color:var(--danger)}
+.ai-status.ok{color:var(--accent)}
+.ai-plan{margin-top:6px}
+.ai-plan .item{
+  display:flex;gap:8px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.05);
+  font-size:13px;line-height:1.5;
+}
+.ai-plan .item:last-child{border-bottom:0}
+.ai-plan .name{flex:none;font-weight:600;color:var(--accent);min-width:5.5em}
+.ai-plan .why{color:var(--fg-muted)}
+.ai-summary{
+  margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--muted);
+  font-size:13px;line-height:1.6;color:var(--fg);
+}
+.ai-reason{
+  margin-top:8px;font-size:11px;color:var(--fg-muted);line-height:1.5;
+  max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;
+}
+details.ai-more{margin-top:8px}
+details.ai-more summary{
+  cursor:pointer;font-size:11px;color:var(--fg-muted);user-select:none;padding:2px 0;
+}
 
 /* 状态区：紧凑网格 */
 .stats{
@@ -579,6 +780,35 @@ kbd{
   <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
 </section>
 
+<section class="group">
+  <h2>AI 推荐阵容</h2>
+  <div style="padding:10px 12px 12px">
+    <div class="field">
+      <label for="aiBaseUrl">API 地址（OpenAI 兼容）</label>
+      <input type="text" id="aiBaseUrl" placeholder="https://api.openai.com/v1" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="aiKey">API Key（只存内存，不落盘）</label>
+      <input type="password" id="aiKey" placeholder="sk-..." autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="aiModel">模型</label>
+      <input type="text" id="aiModel" placeholder="gpt-4o-mini" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="aiEffort">思考强度（可选）</label>
+      <input type="text" id="aiEffort" placeholder="low / medium / high" autocomplete="off">
+    </div>
+    <button class="btn" id="btnAi" type="button" style="width:100%">生成推荐</button>
+    <div class="ai-status" id="aiStatus"></div>
+    <div class="ai-plan" id="aiPlan"></div>
+    <details class="ai-more" id="aiMore" hidden>
+      <summary>查看模型思考过程</summary>
+      <div class="ai-reason" id="aiReason"></div>
+    </details>
+  </div>
+</section>
+
 <p class="hint" style="padding:0 2px">
   键盘快捷键：<kbd>F1</kbd> 自动捡阳光 · <kbd>F2</kbd> 血条 · <kbd>F3</kbd> 倍速 ·
   <kbd>F4</kbd> 子弹伤害 · <kbd>F5</kbd> 飘字 · <kbd>F6</kbd> 种植冷却 ·
@@ -666,6 +896,7 @@ async function loadLineup(){
     } else {
       $('lineupPlants').textContent = '';
       d.plants.forEach(p => {
+        aiPlantNames[p.id] = p.name;   // 供 AI 推荐结果按 id 显示名称
         const el = document.createElement('span');
         el.className = 'chip p';
         el.textContent = p.name;
@@ -698,6 +929,112 @@ async function loadLineup(){
   }
 }
 
+// ---- AI 推荐 ----
+// 配置存 localStorage（浏览器侧），不写入游戏配置文件
+const AI_FIELDS = ['aiBaseUrl', 'aiKey', 'aiModel', 'aiEffort'];
+function loadAiConfig(){
+  try {
+    const c = JSON.parse(localStorage.getItem('pvz-ai') || '{}');
+    AI_FIELDS.forEach(id => { if (c[id]) $(id).value = c[id]; });
+  } catch(e) {}
+}
+function saveAiConfig(){
+  try {
+    const c = {};
+    AI_FIELDS.forEach(id => { c[id] = $(id).value.trim(); });
+    localStorage.setItem('pvz-ai', JSON.stringify(c));
+  } catch(e) {}
+}
+
+let aiPolling = false;
+let aiPlantNames = {};   // id -> 名称，从阵容数据缓存
+
+function setAiStatus(text, cls){
+  const el = $('aiStatus');
+  el.textContent = text;
+  el.className = 'ai-status' + (cls ? ' ' + cls : '');
+}
+
+async function aiSubmit(){
+  saveAiConfig();
+  const cfg = {
+    baseUrl: $('aiBaseUrl').value.trim(),
+    apiKey: $('aiKey').value.trim(),
+    model: $('aiModel').value.trim(),
+    effort: $('aiEffort').value.trim(),
+  };
+  if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
+    setAiStatus('请填写 API 地址、Key 和模型', 'err');
+    return;
+  }
+  setAiStatus('正在请求…', 'run');
+  $('aiPlan').textContent = '';
+  $('aiMore').hidden = true;
+  try {
+    const r = await fetch('/api/ai/recommend', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(cfg),
+    });
+    const d = await r.json();
+    if (!d.ok) { setAiStatus(d.error || '请求失败', 'err'); return; }
+    aiPolling = true;
+  } catch(e) {
+    setAiStatus('请求失败：' + e.message, 'err');
+  }
+}
+
+function renderAiResult(d){
+  const plan = $('aiPlan');
+  plan.textContent = '';
+  if (!d.result || !d.result.plants) { setAiStatus('AI 未返回有效推荐', 'err'); return; }
+
+  d.result.plants.forEach(p => {
+    const item = document.createElement('div');
+    item.className = 'item';
+    const name = document.createElement('span');
+    name.className = 'name';
+    // 用 id 从阵容数据取中文名，避免模型返回的名称与游戏不一致
+    name.textContent = aiPlantNames[p.id] || ('#' + p.id);
+    const why = document.createElement('span');
+    why.className = 'why';
+    why.textContent = p.reason || '';
+    item.appendChild(name);
+    item.appendChild(why);
+    plan.appendChild(item);
+  });
+
+  if (d.result.summary) {
+    const s = document.createElement('div');
+    s.className = 'ai-summary';
+    s.textContent = d.result.summary;
+    plan.appendChild(s);
+  }
+
+  if (d.reasoning) {
+    $('aiReason').textContent = d.reasoning;
+    $('aiMore').hidden = false;
+  }
+  setAiStatus('已生成 ' + d.result.plants.length + ' 株推荐', 'ok');
+}
+
+async function aiPoll(){
+  if (!aiPolling) return;
+  try {
+    const d = await (await fetch('/api/ai/state')).json();
+    if (d.status === 'running') { setAiStatus('模型思考中…', 'run'); return; }
+    aiPolling = false;
+    if (d.status === 'done') renderAiResult(d);
+    else if (d.status === 'error') setAiStatus(d.error || 'AI 请求失败', 'err');
+  } catch(e) {
+    aiPolling = false;
+    setAiStatus('轮询失败：' + e.message, 'err');
+  }
+}
+
+$('btnAi').addEventListener('click', aiSubmit);
+AI_FIELDS.forEach(id => $(id).addEventListener('change', saveAiConfig));
+
 let lastState = null;
 async function poll(){
   try {
@@ -726,8 +1063,10 @@ async function poll(){
 }
 setInterval(poll, 500);
 setInterval(loadLineup, 2000);
+setInterval(aiPoll, 1000);
 poll();
 loadLineup();
+loadAiConfig();
 </script>
 </body>
 </html>

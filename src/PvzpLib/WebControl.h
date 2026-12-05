@@ -17,6 +17,8 @@
 #include <string>
 #include <thread>
 
+#include "AiClient.h"
+
 class LawnApp;
 
 // 主线程发布的状态快照（网页只读这些原子量）
@@ -123,6 +125,15 @@ private:
 	std::mutex				mLineupMutex;
 	std::string				mLineupJson = "{\"available\":false}";
 	int						mLineupKey = -1;
+
+	// AI 推荐：配置存在内存里（不落盘，避免 API key 明文写入 registry.regemu），
+	// 请求由 AiClient 的工作线程执行
+	AiClient				mAi;
+	std::mutex				mAiConfigMutex;
+	std::string				mAiBaseUrl;
+	std::string				mAiApiKey;
+	std::string				mAiModel;
+	std::string				mAiEffort;
 };
 
 extern WebControlServer* gWebControl;

@@ -128,6 +128,9 @@ else()
 	find_package(ZLIB REQUIRED)
 	find_package(JPEG REQUIRED)
 	find_package(PNG REQUIRED)
+	# AI 推荐功能需要 HTTPS，TLS 用 OpenSSL（Android/iOS 无系统 OpenSSL，
+	# 由构建环境提供静态库）
+	find_package(OpenSSL REQUIRED)
 endif()
 if(EMSCRIPTEN AND PVZP_SDL3_MIXER_SOURCE_DIR)
 	include(CMake/EmscriptenSDL3.cmake)
@@ -209,6 +212,8 @@ else()
 		JPEG::JPEG
 		ZLIB::ZLIB
 		Threads::Threads
+		OpenSSL::SSL
+		OpenSSL::Crypto
 	)
 endif()
 
