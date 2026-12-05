@@ -10,6 +10,7 @@
 #include "../LawnApp.h"
 #include "../Lawn/Board.h"
 #include "../Lawn/System/PlayerInfo.h"
+#include "Lineup.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -231,6 +232,16 @@ void WebControlServer::HandleClient(int theSocketFd)
 	{
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", BuildStateJson());
 	}
+	else if (aPath == "/api/lineup")
+	{
+		// 阵容数据直接读游戏对象，必须在主线程采集；HTTP 线程只拿到已生成的字符串
+		std::string aLineup;
+		{
+			std::lock_guard<std::mutex> aLock(mLineupMutex);
+			aLineup = mLineupJson;
+		}
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aLineup);
+	}
 	else if (aPath == "/api/set")
 	{
 		int aValue = 0;
@@ -375,6 +386,17 @@ header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;m
 h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
 .conn{font-size:12px;color:var(--fg-muted);white-space:nowrap}
 .conn.off{color:var(--danger)}
+.lineup h3{font-size:11px;margin:10px 0 6px;color:var(--fg-muted);font-weight:600;letter-spacing:.04em}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{
+  display:inline-flex;align-items:baseline;gap:4px;padding:3px 8px;border-radius:999px;
+  background:var(--muted);border:1px solid var(--border);font-size:12px;line-height:1.4;
+  max-width:100%;
+}
+.chip .n{color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.chip.z{background:#2a1f2e;border-color:#4a3350}
+.chip.p{background:#1f2a24;border-color:#33503d}
+.empty{color:var(--fg-muted);font-size:12px;padding:4px 0}
 
 /* 状态区：紧凑网格 */
 .stats{
@@ -482,6 +504,16 @@ kbd{
   <div class="stat"><span class="k">植物</span><span class="v" id="plants">-</span></div>
   <div class="stat"><span class="k">金币</span><span class="v" id="coins">-</span></div>
   <div class="stat wide"><span class="k">状态</span><span class="v" id="scene">-</span></div>
+</section>
+
+<section class="group">
+  <h2>本局阵容 <span id="lineupMeta" style="font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
+  <div class="lineup" style="padding:0 12px 12px">
+    <h3>可选植物</h3>
+    <div class="chips" id="lineupPlants"><span class="empty">读取中…</span></div>
+    <h3>僵尸阵容</h3>
+    <div class="chips" id="lineupZombies"><span class="empty">读取中…</span></div>
+  </div>
 </section>
 
 <section class="group">
@@ -598,6 +630,74 @@ function setConn(ok){
   el.className = 'conn' + (ok ? '' : ' off');
 }
 
+// ---- 本局阵容 ----
+let lineupKey = '';
+async function loadLineup(){
+  try {
+    const d = await (await fetch('/api/lineup')).json();
+    if (!d.available) {
+      $('lineupMeta').textContent = '（未进入关卡）';
+      $('lineupPlants').innerHTML = '<span class="empty">进入关卡后显示</span>';
+      $('lineupZombies').innerHTML = '<span class="empty">进入关卡后显示</span>';
+      lineupKey = '';
+      return;
+    }
+    // 关卡没变就不重绘
+    const key = [d.level.mode, d.level.no, d.slots, d.zombieTotal].join('|');
+    if (key === lineupKey) return;
+    lineupKey = key;
+
+    const L = d.level;
+    const tags = [];
+    if (L.no > 0) tags.push('第 ' + L.no + ' 关');
+    if (L.isNight) tags.push('夜晚');
+    if (L.hasPool) tags.push('泳池');
+    if (L.hasFog) tags.push('雾');
+    if (L.hasRoof) tags.push('屋顶');
+    if (L.hasGraveStones) tags.push('墓碑');
+    tags.push(L.rows + ' 行');
+    tags.push(L.numWaves + ' 波');
+    tags.push(d.slots + ' 槽位');
+    $('lineupMeta').textContent = '· ' + tags.join(' · ');
+
+    // 植物：名称 + 阳光消耗 + 理论 DPS
+    if (!d.plants.length) {
+      $('lineupPlants').innerHTML = '<span class="empty">无可用植物</span>';
+    } else {
+      $('lineupPlants').textContent = '';
+      d.plants.forEach(p => {
+        const el = document.createElement('span');
+        el.className = 'chip p';
+        el.textContent = p.name;
+        const n = document.createElement('span');
+        n.className = 'n';
+        n.textContent = p.cost + (p.dps > 0 ? ' · ' + p.dps.toFixed(0) + ' DPS' : '');
+        el.appendChild(n);
+        $('lineupPlants').appendChild(el);
+      });
+    }
+
+    // 僵尸：名称 + 数量 + 总血量
+    if (!d.zombies.length) {
+      $('lineupZombies').innerHTML = '<span class="empty">无僵尸数据</span>';
+    } else {
+      $('lineupZombies').textContent = '';
+      d.zombies.forEach(z => {
+        const el = document.createElement('span');
+        el.className = 'chip z';
+        el.textContent = z.name;
+        const n = document.createElement('span');
+        n.className = 'n';
+        n.textContent = (z.count > 0 ? '×' + z.count + ' · ' : '') + z.totalHp + ' HP';
+        el.appendChild(n);
+        $('lineupZombies').appendChild(el);
+      });
+    }
+  } catch(e) {
+    $('lineupMeta').textContent = '（读取失败）';
+  }
+}
+
 let lastState = null;
 async function poll(){
   try {
@@ -625,7 +725,9 @@ async function poll(){
   }
 }
 setInterval(poll, 500);
+setInterval(loadLineup, 2000);
 poll();
+loadLineup();
 </script>
 </body>
 </html>
@@ -855,6 +957,17 @@ void WebControlServer::PublishState()
 
 	// 网页据此提示「无限阳光在此关卡已自动失效」
 	mSunScoreMode.store(aBoard->IsSunScoreGameMode());
+
+	// 阵容 JSON 只在关卡变化时重建，避免每帧重复生成
+	int aLineupKey = static_cast<int>(mApp->mGameMode) * 10000 + aBoard->mLevel * 10 +
+		(mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO ? 1 : 0);
+	if (aLineupKey != mLineupKey)
+	{
+		mLineupKey = aLineupKey;
+		std::string aLineup = PvzpBuildLineupJson(aBoard);
+		std::lock_guard<std::mutex> aLock(mLineupMutex);
+		mLineupJson = std::move(aLineup);
+	}
 
 	mState.mSunMoney.store(aBoard->mSunMoney);
 	mState.mLevel.store(aBoard->mLevel);

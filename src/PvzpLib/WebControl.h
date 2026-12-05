@@ -12,6 +12,7 @@
 #define PVZP_PVZPLIB_WEBCONTROL_H
 
 #include <atomic>
+#include <mutex>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -117,6 +118,11 @@ private:
 	std::atomic<bool>	mShowStats{false};
 	std::atomic<bool>	mSunScoreMode{false};		// 当前是否处于把阳光当分数的小游戏
 	std::atomic<int>		mPlayerCoins{0};			// 玩家金币总数（网页展示）
+
+	// 本局阵容 JSON：主线程生成，HTTP 线程只读（需要 mutex 保护字符串）
+	std::mutex				mLineupMutex;
+	std::string				mLineupJson = "{\"available\":false}";
+	int						mLineupKey = -1;
 };
 
 extern WebControlServer* gWebControl;
