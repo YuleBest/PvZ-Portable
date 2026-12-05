@@ -16,6 +16,7 @@
 #include <map>
 #include <string>
 #include <sys/stat.h>
+#include <utime.h>
 
 namespace
 {
@@ -101,6 +102,16 @@ namespace
 		std::string aToken = PvzpBase64Encode(theConfig.mUser + ":" + theConfig.mPass);
 		aHeaders.push_back({"Authorization", "Basic " + aToken});
 		return aHeaders;
+	}
+
+	// 把本地文件 mtime 设为指定时间。上传后云端时间是上传时刻，下载后
+	// 本地是写入时刻，不同步 mtime 的话下次比较会误判方向、来回传输
+	bool SetLocalMTime(const std::string& thePath, long long theTime)
+	{
+		struct utimbuf aTimes{};
+		aTimes.actime = static_cast<time_t>(theTime);
+		aTimes.modtime = static_cast<time_t>(theTime);
+		return utime(thePath.c_str(), &aTimes) == 0;
 	}
 
 	long long LocalMTime(const std::string& thePath)
@@ -392,6 +403,8 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 			std::string anError;
 			if (Upload(theConfig, JoinUrl(theConfig.mUrl, theConfig.mRemoteDir, aName), aData, anError))
 			{
+				// 云端时间变成上传时刻，本地也跟到当前时间，避免下次误判
+				SetLocalMTime(aLocalPath, static_cast<long long>(time(nullptr)));
 				theResult.mLog.push_back(aName + " 已上传（本地较新）");
 				theResult.mUploaded++;
 			}
@@ -425,6 +438,9 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 
 			if (WriteLocalFile(aTargetPath, aData))
 			{
+				// 本地 mtime 对齐云端时间，否则下次会误判为本地较新而回传
+				if (aRemotePtr && aRemotePtr->mModified > 0)
+					SetLocalMTime(aTargetPath, aRemotePtr->mModified);
 				theResult.mLog.push_back(aName + " 已下载（云端较新）");
 				theResult.mDownloaded++;
 			}
