@@ -623,17 +623,19 @@ void WebControlServer::PollCommands()
 
 	// 一次性动作：必须在主线程执行
 	int aWin = mPendingWinLevel.exchange(-1);
-	if (aWin >= 0 && mApp && mApp->mBoard)
+	if (aWin >= 0)
 	{
-		bool aOk = mApp->mBoard->WinLevelNow();
+		bool aOk = mApp && mApp->mBoard && mApp->mBoard->WinLevelNow();
 		PvzpLogLn("Web: win level request {}", aOk ? "applied" : "rejected");
 	}
 
 	int aClear = mPendingClearZombies.exchange(-1);
-	if (aClear >= 0 && mApp && mApp->mBoard)
+	if (aClear >= 0)
 	{
-		mApp->mBoard->ClearAllZombies();
-		PvzpLogLn("Web: clear zombies request applied");
+		bool aOk = mApp && mApp->mBoard && mApp->mGameScene == GameScenes::SCENE_PLAYING;
+		if (aOk)
+			mApp->mBoard->ClearAllZombies();
+		PvzpLogLn("Web: clear zombies request {}", aOk ? "applied" : "rejected");
 	}
 
 	// 同步键盘改动的状态回网页
