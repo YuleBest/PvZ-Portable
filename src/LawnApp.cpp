@@ -168,6 +168,9 @@ LawnApp::LawnApp()
 	mPauseSpawning = false;
 	mShowPlantCountdown = false;
 	mShowWavePrediction = false;
+	mShowUnitNames = false;
+	mShowZombieSpeed = false;
+	mAutoCollectCoins = false;
 	mWebControlEnabled = false;
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;

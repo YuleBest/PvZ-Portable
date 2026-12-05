@@ -7561,6 +7561,7 @@ void Board::DrawUITop(Graphics* g)
 	DrawDamageTexts(g);
 	DrawPlantCountdowns(g);
 	DrawWavePrediction(g);
+	DrawUnitNames(g);
 }
 
 void Board::Draw(Graphics* g)
@@ -7826,6 +7827,108 @@ void Board::DrawPlantCountdowns(Graphics* g)
 		PvzpDrawOutlinedString(g, PvzpFormatTicks(aTicks), aX, aY,
 			Sexy::FONT_PICO129, aColor);
 	}
+}
+
+void Board::DrawUnitNames(Graphics* g)
+{
+	if ((!mApp->mShowUnitNames && !mApp->mShowZombieSpeed) || !Sexy::FONT_PICO129)
+		return;
+
+	// 顶部 UI 占位：种子栏 y=0..87（x 10..456），菜单按钮 x 681..798、y -10..36。
+	// 头顶文字在第 0 行会落进这些区域，需要下压到种子栏下方
+	auto ClampTop = [](int theY, int theX) -> int
+	{
+		int aMin = 0;
+		if (theX >= 10 && theX <= 456)
+			aMin = 92;		// 种子栏下方
+		else if (theX >= 681 && theX <= 798)
+			aMin = 42;		// 菜单按钮下方
+		return std::max(theY, aMin);
+	};
+
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead || aPlant->mSquished)
+			continue;
+		if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+			continue;
+
+		SeedType aType = aPlant->mSeedType;
+		if (aType <= SeedType::SEED_NONE || aType >= SeedType::NUM_SEED_TYPES)
+			continue;
+
+		const PlantDefinition& aDef = GetPlantDefinition(aType);
+		if (!aDef.mPlantName)
+			continue;
+
+		// 先翻译成中文；翻译缺失时回退到英文键名，避免显示 <Missing XXX>
+		std::string aKey = std::format("[{}]", aDef.mPlantName);
+		std::string_view aName = PvzpStringTryTranslate(aKey).value_or(aDef.mPlantName);
+
+		Rect aRect = aPlant->GetPlantRect();
+		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aType, aPlant->mPlantCol, aPlant->mRow);
+		// 血条 -8、血量数值 -21、倒计时 -34，名称再往上
+		int aX = aRect.mX + aRect.mWidth / 2;
+		int aY = ClampTop(aRect.mY + static_cast<int>(aOffsetY) - 47, aX);
+		PvzpDrawOutlinedString(g, aName, aX, aY, Sexy::FONT_PICO129, Color(180, 220, 255));
+	}
+
+	for (Zombie* aZombie : mZombies)
+	{
+		if (aZombie->mDead || aZombie->IsDeadOrDying() || !aZombie->IsOnBoard())
+			continue;
+
+		ZombieType aZType = aZombie->mZombieType;
+		// 蹦极与僵王没有常规水平移动，碰撞矩形也不适用于头顶标签
+		if (aZType == ZombieType::ZOMBIE_BUNGEE || aZType == ZombieType::ZOMBIE_BOSS)
+			continue;
+		if (aZType <= ZombieType::ZOMBIE_INVALID || aZType >= ZombieType::NUM_ZOMBIE_TYPES)
+			continue;
+
+		const ZombieDefinition& aDef = gZombieDefs[aZType];
+		if (!aDef.mZombieName)
+			continue;
+
+		Rect aRect = aZombie->GetZombieRect();
+		int aX = aRect.mX + aRect.mWidth / 2;
+
+		if (mApp->mShowUnitNames)
+		{
+			std::string aKey = std::format("[{}]", aDef.mZombieName);
+			std::string_view aName = PvzpStringTryTranslate(aKey).value_or(aDef.mZombieName);
+			// 血条 -8、血量数值 -21，名称放 -34（原先用 -21 会与血量数值重叠）
+			int aY = ClampTop(aRect.mY - 34, aX);
+			PvzpDrawOutlinedString(g, aName, aX, aY, Sexy::FONT_PICO129, Color(255, 200, 200));
+		}
+
+		if (mApp->mShowZombieSpeed)
+		{
+			// 单位：格/秒。1 格 = 80 像素，1 tick = 10ms（100 tick/秒）
+			// 注意用「格/s」而非「格/秒」：所有内置字体的字形表都没有「秒」字
+			float aSpeed = std::abs(aZombie->mVelX) * 1.25f;
+			// 进食、被定身、死亡时实际不移动
+			if (aZombie->mIsEating || aZombie->IsImmobilizied())
+				aSpeed = 0.0f;
+			// 冰冻减速（游戏自身用 0.4 近似）
+			else if (aZombie->IsMovingAtChilledSpeed())
+				aSpeed *= 0.4f;
+
+			std::string aText = std::format("{:.2f}格/s", aSpeed);
+			int aY = ClampTop(aRect.mY - (mApp->mShowUnitNames ? 47 : 34), aX);
+			PvzpDrawOutlinedString(g, aText, aX, aY, Sexy::FONT_PICO129, Color(160, 255, 180));
+		}
+	}
+}
+
+bool Board::AddPlayerCoins(int theAmount)
+{
+	// 玩家金币存在 PlayerInfo 里（不是 Board::mCoins，那是 Coin 对象数组）
+	if (!mApp->mPlayerInfo || theAmount == 0)
+		return false;
+
+	mApp->mPlayerInfo->AddCoins(theAmount);	// 内部 clamp 到 0..99999
+	ShowCoinBank();							// 刷新关卡内金币栏显示
+	return true;
 }
 
 void Board::DrawWavePrediction(Graphics* g)

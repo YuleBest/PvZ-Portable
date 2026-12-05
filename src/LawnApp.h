@@ -109,6 +109,9 @@ public:
 	bool							mPauseSpawning;			// 暂停刷怪
 	bool							mShowPlantCountdown;	// 显示植物倒计时（土豆地雷武装、攻击间隔等）
 	bool							mShowWavePrediction;	// 显示出怪预测（下一波僵尸类型）
+	bool							mShowUnitNames;			// 显示植物与僵尸名称
+	bool							mShowZombieSpeed;		// 显示僵尸移动速度
+	bool							mAutoCollectCoins;		// 自动捡金币
 	// --- 网页控制面板 ---
 	bool							mWebControlEnabled;
 	std::string						mWebControlBind;

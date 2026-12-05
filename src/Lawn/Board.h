@@ -368,6 +368,7 @@ public:
 	void							DrawProjectileDamage(Graphics* g);
 	void							DrawPlantCountdowns(Graphics* g);
 	void							DrawWavePrediction(Graphics* g);
+	void							DrawUnitNames(Graphics* g);
 	void							DrawDamageTexts(Graphics* g);
 	void							UpdateDamageTexts();
 	void							AddDamageText(float theX, float theY, int theAmount);
@@ -376,6 +377,7 @@ public:
 	bool							WinLevelNow();
 	bool							mGameModeIsNoWin() const;
 	void							ClearAllZombies();
+	bool							AddPlayerCoins(int theAmount);
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

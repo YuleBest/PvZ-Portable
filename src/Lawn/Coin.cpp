@@ -749,6 +749,15 @@ void Coin::Update()
 			Collect();
 			UpdateCollected();
 		}
+		// 自动捡金币：IsMoney() 只含银币/金币/钻石，不含奖励币、礼物、巧克力等
+		// 禅境花园排除：蜗牛专门捡落地的币，自动捡会让币永远不落地而架空它的行为
+		else if (mApp->mAutoCollectCoins && IsMoney() && !mIsBeingCollected && !mDead &&
+			mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN)
+		{
+			PlayCollectSound();
+			Collect();
+			UpdateCollected();
+		}
 		else
 		{
 			UpdateFall();

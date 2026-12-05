@@ -9,6 +9,7 @@
 
 #include "../LawnApp.h"
 #include "../Lawn/Board.h"
+#include "../Lawn/System/PlayerInfo.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -259,11 +260,20 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingPlantCountdown.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "wavepred", aValue))
 			mPendingWavePrediction.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "names", aValue))
+			mPendingUnitNames.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "zspeed", aValue))
+			mPendingZombieSpeed.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "autocoin", aValue))
+			mPendingAutoCoins.store(aValue ? 1 : 0);
 		// 一次性动作：只要带参数就触发
 		if (FindIntParam(aQuery, "win", aValue) && aValue)
 			mPendingWinLevel.store(1);
 		if (FindIntParam(aQuery, "clear", aValue) && aValue)
 			mPendingClearZombies.store(1);
+		// 加金币：金额可指定，上限与游戏一致（PlayerInfo::AddCoins clamp 到 99999）
+		if (FindIntParam(aQuery, "addcoins", aValue) && aValue > 0)
+			mPendingAddCoins.store(std::min(aValue, 99999));
 
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 	}
@@ -310,6 +320,10 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"pauseSpawning\":" + std::string(mPauseSpawning.load() ? "true" : "false");
 	aJson += ",\"plantCountdown\":" + std::string(mShowPlantCountdown.load() ? "true" : "false");
 	aJson += ",\"wavePrediction\":" + std::string(mShowWavePrediction.load() ? "true" : "false");
+	aJson += ",\"unitNames\":" + std::string(mShowUnitNames.load() ? "true" : "false");
+	aJson += ",\"zombieSpeed\":" + std::string(mShowZombieSpeed.load() ? "true" : "false");
+	aJson += ",\"autoCoins\":" + std::string(mAutoCollectCoins.load() ? "true" : "false");
+	aJson += ",\"coins\":" + std::to_string(mPlayerCoins.load());
 	aJson += "}";
 	return aJson;
 }
@@ -421,7 +435,7 @@ input[type=range]{
   font-variant-numeric:tabular-nums;padding:0 2px}
 
 /* 危险操作 */
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px}
+.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px}
 .btn{
   min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--border);
   background:var(--muted);color:var(--fg);font:inherit;font-weight:600;
@@ -441,8 +455,8 @@ kbd{
 }
 
 @media (min-width:560px){
-  .stats{grid-template-columns:repeat(6,1fr)}
-  .stat.wide{grid-column:span 6}
+  .stats{grid-template-columns:repeat(7,1fr)}
+  .stat.wide{grid-column:span 7}
 }
 @media (prefers-reduced-motion:reduce){
   .slider,.slider:before,.btn{transition:none}
@@ -461,7 +475,8 @@ kbd{
   <div class="stat"><span class="k">波次</span><span class="v" id="wave">-</span></div>
   <div class="stat"><span class="k">僵尸</span><span class="v" id="zombies">-</span></div>
   <div class="stat"><span class="k">植物</span><span class="v" id="plants">-</span></div>
-  <div class="stat"><span class="k">状态</span><span class="v" id="scene">-</span></div>
+  <div class="stat"><span class="k">金币</span><span class="v" id="coins">-</span></div>
+  <div class="stat wide"><span class="k">状态</span><span class="v" id="scene">-</span></div>
 </section>
 
 <section class="group">
@@ -476,12 +491,18 @@ kbd{
     <span class="switch"><input type="checkbox" id="plantcd"><span class="slider"></span></span></label>
   <label class="row"><span class="label">出怪预测</span>
     <span class="switch"><input type="checkbox" id="wavepred"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">显示名称</span>
+    <span class="switch"><input type="checkbox" id="names"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">僵尸移速</span>
+    <span class="switch"><input type="checkbox" id="zspeed"><span class="slider"></span></span></label>
 </section>
 
 <section class="group">
   <h2>资源与种植</h2>
   <label class="row"><span class="label">自动捡阳光</span>
     <span class="switch"><input type="checkbox" id="auto"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">自动捡金币</span>
+    <span class="switch"><input type="checkbox" id="autocoin"><span class="slider"></span></span></label>
   <label class="row"><span class="label">无限阳光<span class="note" id="sunNote"></span></span>
     <span class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></span></label>
   <label class="row"><span class="label">种植不消耗阳光</span>
@@ -511,10 +532,11 @@ kbd{
 <section class="group">
   <h2>立即动作</h2>
   <div class="actions">
+    <button class="btn" id="btnCoins" type="button">+1000 金币</button>
     <button class="btn" id="btnClear" type="button">清场</button>
     <button class="btn danger" id="btnWin" type="button">直接通关</button>
   </div>
-  <p class="hint">清场会杀死当前所有僵尸；直接通关会立即结束本关。两者都会弹窗确认。</p>
+  <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；直接通关会立即结束本关。后两者会弹窗确认。</p>
 </section>
 
 <p class="hint" style="padding:0 2px">
@@ -531,12 +553,13 @@ const TOGGLES = [
   ['auto','auto'], ['bars','bars'], ['proj','proj'], ['dmgtext','dmgtext'],
   ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
   ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
+  ['names','names'], ['zspeed','zspeed'], ['autocoin','autocoin'],
 ];
 const STATE_KEYS = {
   bars:'healthBars', proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
   infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
   pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
-  auto:'autoSun',
+  auto:'autoSun', names:'unitNames', zspeed:'zombieSpeed', autocoin:'autoCoins',
 };
 
 async function send(params){
@@ -549,6 +572,7 @@ TOGGLES.forEach(([id, param]) => {
 $('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
 $('speed').addEventListener('change', () => send('speed=' + $('speed').value));
 
+$('btnCoins').addEventListener('click', () => send('addcoins=1000'));
 $('btnClear').addEventListener('click', () => {
   if (confirm('清场：杀死当前所有僵尸？')) send('clear=1');
 });
@@ -573,6 +597,7 @@ async function poll(){
     $('wave').textContent = s.hasBoard ? (s.wave + '/' + s.waves) : '-';
     $('zombies').textContent = s.zombies;
     $('plants').textContent = s.plants;
+    $('coins').textContent = s.coins;
     $('scene').textContent = s.paused ? '已暂停' : (SCENES[s.scene] || ('场景 ' + s.scene));
     // 不覆盖用户正在操作的控件
     TOGGLES.forEach(([id]) => {
@@ -689,7 +714,46 @@ void WebControlServer::PollCommands()
 		mShowWavePrediction.store(mApp->mShowWavePrediction);
 	}
 
+	int aNames = mPendingUnitNames.exchange(-1);
+	if (aNames >= 0 && mApp)
+	{
+		mApp->mShowUnitNames = (aNames != 0);
+		mShowUnitNames.store(mApp->mShowUnitNames);
+	}
+
+	int aZSpeed = mPendingZombieSpeed.exchange(-1);
+	if (aZSpeed >= 0 && mApp)
+	{
+		mApp->mShowZombieSpeed = (aZSpeed != 0);
+		mShowZombieSpeed.store(mApp->mShowZombieSpeed);
+	}
+
+	int aAutoCoin = mPendingAutoCoins.exchange(-1);
+	if (aAutoCoin >= 0 && mApp)
+	{
+		mApp->mAutoCollectCoins = (aAutoCoin != 0);
+		mAutoCollectCoins.store(mApp->mAutoCollectCoins);
+	}
+
 	// 一次性动作：必须在主线程执行
+	int aAddCoins = mPendingAddCoins.exchange(-1);
+	if (aAddCoins > 0)
+	{
+		// 玩家金币存在 PlayerInfo；没有 Board（主菜单）时也要能加
+		bool aOk = false;
+		if (mApp && mApp->mPlayerInfo)
+		{
+			if (mApp->mBoard)
+				aOk = mApp->mBoard->AddPlayerCoins(aAddCoins);
+			else
+			{
+				mApp->mPlayerInfo->AddCoins(aAddCoins);
+				aOk = true;
+			}
+		}
+		PvzpLogLn("Web: add {} coins {}", aAddCoins, aOk ? "applied" : "rejected");
+	}
+
 	int aWin = mPendingWinLevel.exchange(-1);
 	if (aWin >= 0)
 	{
@@ -735,6 +799,12 @@ void WebControlServer::PollCommands()
 			mShowPlantCountdown.store(mApp->mShowPlantCountdown);
 		if (mShowWavePrediction.load() != mApp->mShowWavePrediction)
 			mShowWavePrediction.store(mApp->mShowWavePrediction);
+		if (mShowUnitNames.load() != mApp->mShowUnitNames)
+			mShowUnitNames.store(mApp->mShowUnitNames);
+		if (mShowZombieSpeed.load() != mApp->mShowZombieSpeed)
+			mShowZombieSpeed.store(mApp->mShowZombieSpeed);
+		if (mAutoCollectCoins.load() != mApp->mAutoCollectCoins)
+			mAutoCollectCoins.store(mApp->mAutoCollectCoins);
 	}
 }
 
@@ -746,6 +816,9 @@ void WebControlServer::PublishState()
 
 	mState.mGameMode.store(static_cast<int>(mApp->mGameMode));
 	mState.mGameScene.store(static_cast<int>(mApp->mGameScene));
+
+	// 玩家金币在主菜单也要显示（mPlayerInfo 选档前可能为空）
+	mPlayerCoins.store(mApp->mPlayerInfo ? mApp->mPlayerInfo->mCoins : 0);
 
 	Board* aBoard = mApp->mBoard;
 	mState.mHasBoard.store(aBoard != nullptr);

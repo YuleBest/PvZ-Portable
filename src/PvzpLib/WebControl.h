@@ -87,9 +87,13 @@ private:
 	std::atomic<int>		mPendingPauseSpawn{-1};
 	std::atomic<int>		mPendingPlantCountdown{-1};
 	std::atomic<int>		mPendingWavePrediction{-1};
+	std::atomic<int>		mPendingUnitNames{-1};
+	std::atomic<int>		mPendingZombieSpeed{-1};
+	std::atomic<int>		mPendingAutoCoins{-1};
 	// 一次性动作：-1 无请求，1 触发一次
 	std::atomic<int>		mPendingWinLevel{-1};
 	std::atomic<int>		mPendingClearZombies{-1};
+	std::atomic<int>		mPendingAddCoins{-1};
 
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
@@ -105,7 +109,11 @@ private:
 	std::atomic<bool>	mPauseSpawning{false};
 	std::atomic<bool>	mShowPlantCountdown{false};
 	std::atomic<bool>	mShowWavePrediction{false};
+	std::atomic<bool>	mShowUnitNames{false};
+	std::atomic<bool>	mShowZombieSpeed{false};
+	std::atomic<bool>	mAutoCollectCoins{false};
 	std::atomic<bool>	mSunScoreMode{false};		// 当前是否处于把阳光当分数的小游戏
+	std::atomic<int>		mPlayerCoins{0};			// 玩家金币总数（网页展示）
 };
 
 extern WebControlServer* gWebControl;
