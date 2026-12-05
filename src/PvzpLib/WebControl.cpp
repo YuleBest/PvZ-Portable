@@ -180,6 +180,13 @@ void WebControlServer::ServerLoop()
 void WebControlServer::HandleClient(int theSocketFd)
 {
 #if !PVZP_WEBCONTROL_DISABLED
+	// 接收超时：防止客户端连上却不发数据，导致 Stop() 的 join() 卡死
+	timeval aTimeout{};
+	aTimeout.tv_sec = 2;
+	aTimeout.tv_usec = 0;
+	::setsockopt(theSocketFd, SOL_SOCKET, SO_RCVTIMEO, &aTimeout, sizeof(aTimeout));
+	::setsockopt(theSocketFd, SOL_SOCKET, SO_SNDTIMEO, &aTimeout, sizeof(aTimeout));
+
 	std::string aRequest;
 	char aBuffer[2048];
 	while (aRequest.size() < kMaxRequestBytes)
@@ -240,7 +247,12 @@ void WebControlServer::HandleClient(int theSocketFd)
 		aResponse = BuildResponse(404, "Not Found", "text/plain; charset=utf-8", "not found");
 	}
 
+	// MSG_NOSIGNAL 是 Linux 专有；其他 POSIX 平台靠 SO_NOSIGPIPE 或忽略 SIGPIPE
+#ifdef MSG_NOSIGNAL
 	::send(theSocketFd, aResponse.data(), aResponse.size(), MSG_NOSIGNAL);
+#else
+	::send(theSocketFd, aResponse.data(), aResponse.size(), 0);
+#endif
 #else
 	(void)theSocketFd;
 #endif
