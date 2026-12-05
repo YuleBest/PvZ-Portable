@@ -7520,6 +7520,54 @@ void Board::Draw(Graphics* g)
 
 	mDrawCount++;
 	DrawGameObjects(g);
+	DrawHealthBars(g);
+}
+
+void Board::DrawHealthBars(Graphics* g)
+{
+	if (!mApp->mShowHealthBars)
+		return;
+
+	const int aBarWidth = 46;
+	const int aBarHeight = 5;
+
+	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色
+	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction)
+	{
+		float aClamped = std::clamp(theFraction, 0.0f, 1.0f);
+		int aLeft = theCenterX - aBarWidth / 2;
+
+		g->SetColor(Color(0, 0, 0, 200));
+		g->FillRect(aLeft - 1, theTopY - 1, aBarWidth + 2, aBarHeight + 2);
+
+		int aRed = aClamped > 0.5f ? static_cast<int>((1.0f - aClamped) * 2.0f * 255.0f) : 255;
+		int aGreen = aClamped > 0.5f ? 255 : static_cast<int>(aClamped * 2.0f * 255.0f);
+		g->SetColor(Color(aRed, aGreen, 0));
+		g->FillRect(aLeft, theTopY, static_cast<int>(aBarWidth * aClamped), aBarHeight);
+	};
+
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead || aPlant->mPlantMaxHealth <= 0)
+			continue;
+		Rect aRect = aPlant->GetPlantRect();
+		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
+			static_cast<float>(aPlant->mPlantHealth) / static_cast<float>(aPlant->mPlantMaxHealth));
+	}
+
+	for (Zombie* aZombie : mZombies)
+	{
+		if (aZombie->mDead || aZombie->mBodyMaxHealth <= 0)
+			continue;
+		Rect aRect = aZombie->GetZombieRect();
+		// 僵尸总血量 = 身体 + 头盔 + 护盾
+		int aTotalHealth = aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth;
+		int aTotalMaxHealth = aZombie->mBodyMaxHealth + aZombie->mHelmMaxHealth + aZombie->mShieldMaxHealth;
+		if (aTotalMaxHealth <= 0)
+			continue;
+		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
+			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth));
+	}
 }
 
 void Board::SetMustacheMode(bool theEnableMustache)
@@ -7683,6 +7731,27 @@ void Board::DoTypingCheck(KeyCode theKey)
 void Board::KeyDown(KeyCode theKey)
 {
 	DoTypingCheck(theKey);
+
+	// --- 玩家辅助功能：无需 -cheat 参数，始终可用 ---
+	if (theKey == KeyCode::KEYCODE_F1)
+	{
+		mApp->mAutoCollectSun = !mApp->mAutoCollectSun;
+		PvzpLogLn("Auto collect sun: {}", mApp->mAutoCollectSun ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F2)
+	{
+		mApp->mShowHealthBars = !mApp->mShowHealthBars;
+		PvzpLogLn("Health bars: {}", mApp->mShowHealthBars ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F3)
+	{
+		// 循环：1x → 2x → 4x → 8x → 16x → 32x → 1x
+		mApp->mGameSpeed = mApp->mGameSpeed >= 32 ? 1 : std::min(mApp->mGameSpeed * 2, 32);
+		PvzpLogLn("Game speed: {}x", mApp->mGameSpeed);
+		return;
+	}
 
 	if (mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO &&
 		mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&

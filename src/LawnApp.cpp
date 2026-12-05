@@ -20,6 +20,7 @@
  */
 
 #include <time.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <format>
@@ -153,6 +154,9 @@ LawnApp::LawnApp()
 	mFirstTimeGameSelector = true;
 	mGameMode = GameMode::GAMEMODE_ADVENTURE;
 	mEasyPlantingCheat = false;
+	mAutoCollectSun = false;
+	mShowHealthBars = false;
+	mGameSpeed = 1;
 	mAutoEnable3D = true;
 	Pvzp_SWTri_AddAllDrawTriFuncs();
 	mLoadingZombiesThreadCompleted = true;
@@ -1578,6 +1582,14 @@ void LawnApp::UpdateFrames()
 	else if (gFastMo)
 	{
 		aUpdateCount = 20;
+	}
+	else if (mGameSpeed > 1)
+	{
+		// 玩家倍速：仅在正常游戏场景生效，避免加速菜单、暂停对话框与 demo 回放
+		if (mBoard && !mBoard->mPaused && mGameScene == GameScenes::SCENE_PLAYING && !IsInDemoMode())
+		{
+			aUpdateCount = std::clamp(mGameSpeed, 1, 32);
+		}
 	}
 
 	for (int i = 0; i < aUpdateCount; i++)

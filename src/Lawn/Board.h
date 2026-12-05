@@ -353,6 +353,7 @@ public:
 	Zombie*				ZombieGet(ZombieID theZombieID);
 	Zombie*				ZombieTryToGet(ZombieID theZombieID);
 	void							DrawDebugObjectRects(Graphics* g);
+	void							DrawHealthBars(Graphics* g);
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

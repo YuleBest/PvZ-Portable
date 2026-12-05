@@ -95,6 +95,10 @@ public:
 	int								mMaxPlays;
 	int								mMaxTime;
 	bool							mEasyPlantingCheat;
+	// --- 玩家辅助功能（无需 -cheat / PVZP_DEBUG） ---
+	bool							mAutoCollectSun;		// 自动捡阳光
+	bool							mShowHealthBars;		// 显示僵尸/植物血条
+	int								mGameSpeed;				// 倍速，1-32
 	std::unique_ptr<PoolEffect>		mPoolEffect;
 	std::unique_ptr<ZenGarden>		mZenGarden;
 	std::unique_ptr<EffectSystem>	mEffectSystem;
