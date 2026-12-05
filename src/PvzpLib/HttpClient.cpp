@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #if defined(__EMSCRIPTEN__) || defined(_WIN32)
@@ -36,6 +38,24 @@ namespace
 	constexpr size_t	kMaxResponseBytes = 16 * 1024 * 1024;	// 单次响应上限 16MB
 
 #if !PVZP_HTTP_DISABLED
+	// 目录模式按 <subject hash>.<n> 找证书，而 Android 的 cacerts 用 BoringSSL
+	// 的 hash 命名，OpenSSL 认不出来；目录模式返回 1 也只说明查找路径注册成功，
+	// 并不代表真加载到了证书。所以这里一律逐个文件加载，不依赖 hash 索引
+	bool LoadCaDirectory(SSL_CTX* theCtx, const char* theDir)
+	{
+		std::error_code anError;
+		int aLoaded = 0;
+		for (const auto& anEntry : std::filesystem::directory_iterator(theDir, anError))
+		{
+			if (!anEntry.is_regular_file())
+				continue;
+			std::string aPath = anEntry.path().string();
+			if (SSL_CTX_load_verify_locations(theCtx, aPath.c_str(), nullptr) == 1)
+				aLoaded++;
+		}
+		return aLoaded > 0;
+	}
+
 	// 静态链接的 OpenSSL 的 openssl_dir 指向构建目录，运行时找不到系统 CA，
 	// SSL_CTX_set_default_verify_paths() 会失效。这里显式尝试各平台常见路径
 	bool LoadSystemCaCerts(SSL_CTX* theCtx)
@@ -47,7 +67,7 @@ namespace
 		}
 		if (const char* aDir = std::getenv("SSL_CERT_DIR"))
 		{
-			if (SSL_CTX_load_verify_locations(theCtx, nullptr, aDir) == 1)
+			if (LoadCaDirectory(theCtx, aDir))
 				return true;
 		}
 
@@ -58,7 +78,8 @@ namespace
 			"/etc/ssl/ca-bundle.pem",				// openSUSE
 			"/usr/local/etc/openssl@3/cert.pem",	// Homebrew Intel
 			"/opt/homebrew/etc/openssl@3/cert.pem",	// Homebrew Apple Silicon
-			"/system/etc/security/cacerts",			// Android(目录)
+			"/apex/com.android.conscrypt/cacerts",	// Android 14+（目录）
+			"/system/etc/security/cacerts",			// Android（目录）
 		};
 		for (const char* aPath : kCaPaths)
 		{
@@ -67,7 +88,7 @@ namespace
 				continue;
 			if (S_ISDIR(aStat.st_mode))
 			{
-				if (SSL_CTX_load_verify_locations(theCtx, nullptr, aPath) == 1)
+				if (LoadCaDirectory(theCtx, aPath))
 					return true;
 			}
 			else if (SSL_CTX_load_verify_locations(theCtx, aPath, nullptr) == 1)
