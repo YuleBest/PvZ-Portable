@@ -93,8 +93,10 @@ jobs:
 
     - name: Install Dependencies
       run: |
-        # perl-* 是 OpenSSL 的 Configure（Perl 脚本）需要的核心模块，
-        # RHEL9 把它们拆成了独立包
+        # OpenSSL 的 Configure 是 Perl 脚本，需要 FindBin 等核心模块。
+        # RHEL9 把 FindBin 拆成了独立包；File::Spec / File::Basename /
+        # File::Path 在 perl-interpreter 里（容器自带），不要重复装
+        # perl-File-Spec —— 那个包名不存在
         dnf install -y \
           alsa-lib-devel \
           ccache \
@@ -113,7 +115,6 @@ jobs:
           perl-FindBin \
           perl-File-Basename \
           perl-File-Path \
-          perl-File-Spec \
           pipewire-devel \
           pkgconf-pkg-config \
           pulseaudio-libs-devel \
