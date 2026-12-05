@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <string>
@@ -23,6 +24,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <openssl/err.h>
@@ -34,6 +36,50 @@ namespace
 	constexpr size_t	kMaxResponseBytes = 16 * 1024 * 1024;	// 单次响应上限 16MB
 
 #if !PVZP_HTTP_DISABLED
+	// 静态链接的 OpenSSL 的 openssl_dir 指向构建目录，运行时找不到系统 CA，
+	// SSL_CTX_set_default_verify_paths() 会失效。这里显式尝试各平台常见路径
+	bool LoadSystemCaCerts(SSL_CTX* theCtx)
+	{
+		if (const char* aFile = std::getenv("SSL_CERT_FILE"))
+		{
+			if (SSL_CTX_load_verify_locations(theCtx, aFile, nullptr) == 1)
+				return true;
+		}
+		if (const char* aDir = std::getenv("SSL_CERT_DIR"))
+		{
+			if (SSL_CTX_load_verify_locations(theCtx, nullptr, aDir) == 1)
+				return true;
+		}
+
+		static constexpr const char* kCaPaths[] = {
+			"/etc/ssl/certs/ca-certificates.crt",	// Debian / Ubuntu
+			"/etc/pki/tls/certs/ca-bundle.crt",		// RHEL / Fedora / CentOS
+			"/etc/ssl/cert.pem",					// Alpine / macOS
+			"/etc/ssl/ca-bundle.pem",				// openSUSE
+			"/usr/local/etc/openssl@3/cert.pem",	// Homebrew Intel
+			"/opt/homebrew/etc/openssl@3/cert.pem",	// Homebrew Apple Silicon
+			"/system/etc/security/cacerts",			// Android(目录)
+		};
+		for (const char* aPath : kCaPaths)
+		{
+			struct stat aStat{};
+			if (stat(aPath, &aStat) != 0)
+				continue;
+			if (S_ISDIR(aStat.st_mode))
+			{
+				if (SSL_CTX_load_verify_locations(theCtx, nullptr, aPath) == 1)
+					return true;
+			}
+			else if (SSL_CTX_load_verify_locations(theCtx, aPath, nullptr) == 1)
+			{
+				return true;
+			}
+		}
+
+		// 都找不到时退回 OpenSSL 默认路径
+		return SSL_CTX_set_default_verify_paths(theCtx) == 1;
+	}
+
 	struct ParsedUrl
 	{
 		bool		mHttps = false;
@@ -202,8 +248,8 @@ bool PvzpHttpRequest(
 			theError = "无法创建 TLS 上下文";
 			return false;
 		}
-		// 必须验证证书链与主机名
-		SSL_CTX_set_default_verify_paths(aCtx);
+		// 必须验证证书链与主机名；CA 用显式路径，静态 OpenSSL 的默认路径不可靠
+		LoadSystemCaCerts(aCtx);
 		SSL_CTX_set_verify(aCtx, SSL_VERIFY_PEER, nullptr);
 
 		aSsl = SSL_new(aCtx);

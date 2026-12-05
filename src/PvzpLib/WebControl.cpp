@@ -86,6 +86,26 @@ namespace
 		return false;
 	}
 
+	// 从 JSON body 里取布尔字段，例如 {"syncCheats":true}
+	bool FindJsonBool(const std::string& theBody, const char* theName, bool& theOut)
+	{
+		std::string aKey = std::string("\"") + theName + "\":";
+		size_t aPos = theBody.find(aKey);
+		if (aPos == std::string::npos)
+			return false;
+		aPos += aKey.size();
+		while (aPos < theBody.size() && (theBody[aPos] == ' ' || theBody[aPos] == '\t'))
+			aPos++;
+		if (theBody.compare(aPos, 4, "true") == 0) { theOut = true; return true; }
+		if (theBody.compare(aPos, 5, "false") == 0) { theOut = false; return true; }
+		if (aPos < theBody.size() && (theBody[aPos] == '1' || theBody[aPos] == '0'))
+		{
+			theOut = (theBody[aPos] == '1');
+			return true;
+		}
+		return false;
+	}
+
 	// 从查询串里取整型参数值，例如 "?speed=8&auto=1"
 	bool FindIntParam(const std::string& theQuery, const char* theName, int& theOut)
 	{
@@ -677,12 +697,13 @@ void WebControlServer::HandleClient(int theSocketFd)
 		else
 		{
 			// POST：保存配置
-			std::string aUrl, aUser, aPass, aDir, aCheats;
+			std::string aUrl, aUser, aPass, aDir;
+			bool aCheats = false;
 			FindJsonString(aBody, "url", aUrl);
 			FindJsonString(aBody, "user", aUser);
 			FindJsonString(aBody, "pass", aPass);
 			FindJsonString(aBody, "dir", aDir);
-			FindJsonString(aBody, "syncCheats", aCheats);
+			FindJsonBool(aBody, "syncCheats", aCheats);
 			{
 				std::lock_guard<std::mutex> aLock(mWebDavMutex);
 				if (!aUrl.empty() || !aUser.empty() || !aPass.empty())
@@ -695,7 +716,7 @@ void WebControlServer::HandleClient(int theSocketFd)
 					mWebDav.mRemoteDir = aDir;
 				else if (mWebDav.mRemoteDir.empty())
 					mWebDav.mRemoteDir = "PvZPortable";
-				mWebDav.mSyncCheats = (aCheats == "true" || aCheats == "1");
+				mWebDav.mSyncCheats = aCheats;
 			}
 			aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
 		}
