@@ -7960,6 +7960,7 @@ void Board::ResetStats()
 		aBucket.mDamage = 0;
 		aBucket.mSun = 0;
 	}
+	mTotalDamage = 0;
 }
 
 void Board::RecordDamage(int theAmount)
@@ -7975,6 +7976,7 @@ void Board::RecordDamage(int theAmount)
 		mStatBuckets[aSlot].mSun = 0;
 	}
 	mStatBuckets[aSlot].mDamage += theAmount;
+	mTotalDamage += theAmount;
 }
 
 void Board::RecordSun(int theAmount)
@@ -8027,9 +8029,9 @@ void Board::DrawStatsPanel(Graphics* g)
 	// 阳光产出效率按分钟计：5 秒窗口换算到 60 秒
 	float aSunPerMin = static_cast<float>(SumRecentSun()) / 5.0f * 60.0f;
 
-	const int aPanelX = 610;
+	const int aPanelX = 600;
 	const int aPanelY = 40;
-	const int aPanelW = 180;
+	const int aPanelW = 200;
 	const int aPanelH = 30;
 
 	g->SetColor(Color(0, 0, 0, 150));
@@ -8037,7 +8039,10 @@ void Board::DrawStatsPanel(Graphics* g)
 
 	// 「秒」字不在字形表里，单位用 s / min
 	PvzpDrawOutlinedString(g, std::format("{:.1f} DPS", aDps),
-		aPanelX + aPanelW / 2, aPanelY + 11, Sexy::FONT_PICO129, Color(255, 235, 80));
+		aPanelX + aPanelW / 4, aPanelY + 11, Sexy::FONT_PICO129, Color(255, 235, 80));
+	// 本局累计伤害，放在 DPS 右侧
+	PvzpDrawOutlinedString(g, std::format("伤害 {}", mTotalDamage),
+		aPanelX + aPanelW * 3 / 4, aPanelY + 11, Sexy::FONT_PICO129, Color(255, 170, 120));
 	PvzpDrawOutlinedString(g, std::format("{:.1f} 阳光/min", aSunPerMin),
 		aPanelX + aPanelW / 2, aPanelY + 24, Sexy::FONT_PICO129, Color(180, 255, 180));
 }

@@ -158,6 +158,7 @@ public:
 		int32_t					mSun;
 	};
 	StatBucket						mStatBuckets[STAT_SLOTS];
+	int64_t							mTotalDamage;	// 本局累计伤害，不参与存档
 	std::unique_ptr<CursorObject>		mCursorObject;
 	std::unique_ptr<CursorPreview>		mCursorPreview;
 	std::unique_ptr<MessageWidget>		mAdvice;
@@ -390,6 +391,7 @@ public:
 	void							ResetStats();
 	int								SumRecentDamage() const;
 	int								SumRecentSun() const;
+	int64_t							GetTotalDamage() const { return mTotalDamage; }
 	void							DrawStatsPanel(Graphics* g);
 	bool							IsSunScoreGameMode() const;
 	bool							IsFreePlantingActive() const;
