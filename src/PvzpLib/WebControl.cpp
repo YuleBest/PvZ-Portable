@@ -1,0 +1,880 @@
+/*
+ * Web 控制面板：HTTP 服务线程实现。
+ *
+ * 仅使用 POSIX socket（Linux / macOS / BSD）。Windows 与 Emscripten 下
+ * Start() 直接返回 false，不影响其他平台构建。
+ */
+
+#include "WebControl.h"
+
+#include "../LawnApp.h"
+#include "../Lawn/Board.h"
+#include "../Lawn/System/PlayerInfo.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#if defined(__EMSCRIPTEN__) || defined(_WIN32)
+#define PVZP_WEBCONTROL_DISABLED 1
+#else
+#define PVZP_WEBCONTROL_DISABLED 0
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+WebControlServer* gWebControl = nullptr;
+
+namespace
+{
+	constexpr int		kMaxRequestBytes = 8192;
+	constexpr int		kPollTimeoutMs = 200;
+
+	// 从查询串里取整型参数值，例如 "?speed=8&auto=1"
+	bool FindIntParam(const std::string& theQuery, const char* theName, int& theOut)
+	{
+		std::string aKey = std::string(theName) + "=";
+		size_t aPos = theQuery.find(aKey);
+		if (aPos == std::string::npos)
+			return false;
+
+		aPos += aKey.size();
+		int aValue = 0;
+		bool aAny = false;
+		while (aPos < theQuery.size() && theQuery[aPos] >= '0' && theQuery[aPos] <= '9')
+		{
+			aValue = aValue * 10 + (theQuery[aPos] - '0');
+			aAny = true;
+			aPos++;
+		}
+		if (!aAny)
+			return false;
+
+		theOut = aValue;
+		return true;
+	}
+}
+
+WebControlServer::~WebControlServer()
+{
+	Stop();
+}
+
+bool WebControlServer::Start(LawnApp* theApp, const std::string& theBindAddress, int thePort, std::string& theError)
+{
+#if PVZP_WEBCONTROL_DISABLED
+	(void)theApp;
+	(void)theBindAddress;
+	(void)thePort;
+	theError = "web control is not supported on this platform";
+	return false;
+#else
+	if (mRunning.load())
+	{
+		theError = "already running";
+		return false;
+	}
+
+	mApp = theApp;
+	mPort = thePort;
+
+	mListenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+	if (mListenFd < 0)
+	{
+		theError = std::string("socket() failed: ") + std::strerror(errno);
+		return false;
+	}
+
+	int aReuse = 1;
+	::setsockopt(mListenFd, SOL_SOCKET, SO_REUSEADDR, &aReuse, sizeof(aReuse));
+
+	sockaddr_in aAddr{};
+	aAddr.sin_family = AF_INET;
+	aAddr.sin_port = htons(static_cast<uint16_t>(thePort));
+	if (::inet_pton(AF_INET, theBindAddress.c_str(), &aAddr.sin_addr) != 1)
+	{
+		theError = "invalid bind address: " + theBindAddress;
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	if (::bind(mListenFd, reinterpret_cast<sockaddr*>(&aAddr), sizeof(aAddr)) < 0)
+	{
+		theError = std::string("bind() failed on port ") + std::to_string(thePort) + ": " + std::strerror(errno);
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	if (::listen(mListenFd, 8) < 0)
+	{
+		theError = std::string("listen() failed: ") + std::strerror(errno);
+		::close(mListenFd);
+		mListenFd = -1;
+		return false;
+	}
+
+	mStopRequested.store(false);
+	mRunning.store(true);
+	mThread = std::thread(&WebControlServer::ServerLoop, this);
+	return true;
+#endif
+}
+
+void WebControlServer::Stop()
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	if (!mRunning.load() && mListenFd < 0)
+		return;
+
+	mStopRequested.store(true);
+	mRunning.store(false);
+
+	if (mThread.joinable())
+		mThread.join();
+
+	if (mListenFd >= 0)
+	{
+		::close(mListenFd);
+		mListenFd = -1;
+	}
+#endif
+}
+
+void WebControlServer::ServerLoop()
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	while (!mStopRequested.load())
+	{
+		pollfd aPfd{};
+		aPfd.fd = mListenFd;
+		aPfd.events = POLLIN;
+
+		int aReady = ::poll(&aPfd, 1, kPollTimeoutMs);
+		if (aReady < 0)
+		{
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (aReady == 0)
+			continue;
+
+		sockaddr_in aClientAddr{};
+		socklen_t aClientLen = sizeof(aClientAddr);
+		int aClientFd = ::accept(mListenFd, reinterpret_cast<sockaddr*>(&aClientAddr), &aClientLen);
+		if (aClientFd < 0)
+			continue;
+
+		HandleClient(aClientFd);
+		::close(aClientFd);
+	}
+#endif
+}
+
+void WebControlServer::HandleClient(int theSocketFd)
+{
+#if !PVZP_WEBCONTROL_DISABLED
+	// 接收超时：防止客户端连上却不发数据，导致 Stop() 的 join() 卡死
+	timeval aTimeout{};
+	aTimeout.tv_sec = 2;
+	aTimeout.tv_usec = 0;
+	::setsockopt(theSocketFd, SOL_SOCKET, SO_RCVTIMEO, &aTimeout, sizeof(aTimeout));
+	::setsockopt(theSocketFd, SOL_SOCKET, SO_SNDTIMEO, &aTimeout, sizeof(aTimeout));
+
+	std::string aRequest;
+	char aBuffer[2048];
+	while (aRequest.size() < kMaxRequestBytes)
+	{
+		ssize_t aRead = ::recv(theSocketFd, aBuffer, sizeof(aBuffer), 0);
+		if (aRead <= 0)
+			break;
+		aRequest.append(aBuffer, static_cast<size_t>(aRead));
+		if (aRequest.find("\r\n\r\n") != std::string::npos)
+			break;
+	}
+
+	if (aRequest.empty())
+		return;
+
+	// 解析 "GET /path?query HTTP/1.1"
+	size_t aSpace = aRequest.find(' ');
+	if (aSpace == std::string::npos)
+		return;
+	size_t aSecondSpace = aRequest.find(' ', aSpace + 1);
+	if (aSecondSpace == std::string::npos)
+		return;
+
+	std::string aTarget = aRequest.substr(aSpace + 1, aSecondSpace - aSpace - 1);
+	std::string aPath = aTarget;
+	std::string aQuery;
+	size_t aQuestion = aTarget.find('?');
+	if (aQuestion != std::string::npos)
+	{
+		aPath = aTarget.substr(0, aQuestion);
+		aQuery = aTarget.substr(aQuestion + 1);
+	}
+
+	std::string aResponse;
+
+	if (aPath == "/" || aPath == "/index.html")
+	{
+		aResponse = BuildResponse(200, "OK", "text/html; charset=utf-8", BuildIndexHtml());
+	}
+	else if (aPath == "/api/state")
+	{
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", BuildStateJson());
+	}
+	else if (aPath == "/api/set")
+	{
+		int aValue = 0;
+		if (FindIntParam(aQuery, "speed", aValue))
+			mPendingSpeed.store(aValue < 1 ? 1 : (aValue > 32 ? 32 : aValue));
+		if (FindIntParam(aQuery, "auto", aValue))
+			mPendingAutoSun.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "bars", aValue))
+			mPendingHealthBars.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "proj", aValue))
+			mPendingProjDamage.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "dmgtext", aValue))
+			mPendingDamageText.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "cooldown", aValue))
+			mPendingCooldown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "infsun", aValue))
+			mPendingInfiniteSun.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "nocd", aValue))
+			mPendingNoCooldown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "freeplant", aValue))
+			mPendingFreePlanting.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "god", aValue))
+			mPendingGodMode.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "pausespawn", aValue))
+			mPendingPauseSpawn.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "plantcd", aValue))
+			mPendingPlantCountdown.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "wavepred", aValue))
+			mPendingWavePrediction.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "names", aValue))
+			mPendingUnitNames.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "zspeed", aValue))
+			mPendingZombieSpeed.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "autocoin", aValue))
+			mPendingAutoCoins.store(aValue ? 1 : 0);
+		// 一次性动作：只要带参数就触发
+		if (FindIntParam(aQuery, "win", aValue) && aValue)
+			mPendingWinLevel.store(1);
+		if (FindIntParam(aQuery, "clear", aValue) && aValue)
+			mPendingClearZombies.store(1);
+		// 加金币：金额可指定，上限与游戏一致（PlayerInfo::AddCoins clamp 到 99999）
+		if (FindIntParam(aQuery, "addcoins", aValue) && aValue > 0)
+			mPendingAddCoins.store(std::min(aValue, 99999));
+		if (FindIntParam(aQuery, "cleargraves", aValue) && aValue)
+			mPendingClearGraves.store(1);
+		if (FindIntParam(aQuery, "stats", aValue))
+			mPendingStats.store(aValue ? 1 : 0);
+
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
+	}
+	else
+	{
+		aResponse = BuildResponse(404, "Not Found", "text/plain; charset=utf-8", "not found");
+	}
+
+	// MSG_NOSIGNAL 是 Linux 专有；其他 POSIX 平台靠 SO_NOSIGPIPE 或忽略 SIGPIPE
+#ifdef MSG_NOSIGNAL
+	::send(theSocketFd, aResponse.data(), aResponse.size(), MSG_NOSIGNAL);
+#else
+	::send(theSocketFd, aResponse.data(), aResponse.size(), 0);
+#endif
+#else
+	(void)theSocketFd;
+#endif
+}
+
+std::string WebControlServer::BuildStateJson() const
+{
+	std::string aJson = "{";
+	aJson += "\"sun\":" + std::to_string(mState.mSunMoney.load());
+	aJson += ",\"level\":" + std::to_string(mState.mLevel.load());
+	aJson += ",\"wave\":" + std::to_string(mState.mCurrentWave.load());
+	aJson += ",\"waves\":" + std::to_string(mState.mNumWaves.load());
+	aJson += ",\"zombies\":" + std::to_string(mState.mZombieCount.load());
+	aJson += ",\"plants\":" + std::to_string(mState.mPlantCount.load());
+	aJson += ",\"mode\":" + std::to_string(mState.mGameMode.load());
+	aJson += ",\"scene\":" + std::to_string(mState.mGameScene.load());
+	aJson += ",\"paused\":" + std::string(mState.mPaused.load() ? "true" : "false");
+	aJson += ",\"hasBoard\":" + std::string(mState.mHasBoard.load() ? "true" : "false");
+	aJson += ",\"autoSun\":" + std::string(mAutoCollectSun.load() ? "true" : "false");
+	aJson += ",\"healthBars\":" + std::string(mShowHealthBars.load() ? "true" : "false");
+	aJson += ",\"speed\":" + std::to_string(mGameSpeed.load());
+	aJson += ",\"projDamage\":" + std::string(mShowProjectileDamage.load() ? "true" : "false");
+	aJson += ",\"damageText\":" + std::string(mShowDamageText.load() ? "true" : "false");
+	aJson += ",\"cooldown\":" + std::string(mShowCooldown.load() ? "true" : "false");
+	aJson += ",\"infiniteSun\":" + std::string(mInfiniteSun.load() ? "true" : "false");
+	aJson += ",\"noCooldown\":" + std::string(mNoCooldown.load() ? "true" : "false");
+	aJson += ",\"freePlanting\":" + std::string(mFreePlanting.load() ? "true" : "false");
+	aJson += ",\"sunScoreMode\":" + std::string(mSunScoreMode.load() ? "true" : "false");
+	aJson += ",\"godMode\":" + std::string(mGodMode.load() ? "true" : "false");
+	aJson += ",\"pauseSpawning\":" + std::string(mPauseSpawning.load() ? "true" : "false");
+	aJson += ",\"plantCountdown\":" + std::string(mShowPlantCountdown.load() ? "true" : "false");
+	aJson += ",\"wavePrediction\":" + std::string(mShowWavePrediction.load() ? "true" : "false");
+	aJson += ",\"unitNames\":" + std::string(mShowUnitNames.load() ? "true" : "false");
+	aJson += ",\"zombieSpeed\":" + std::string(mShowZombieSpeed.load() ? "true" : "false");
+	aJson += ",\"autoCoins\":" + std::string(mAutoCollectCoins.load() ? "true" : "false");
+	aJson += ",\"stats\":" + std::string(mShowStats.load() ? "true" : "false");
+	aJson += ",\"coins\":" + std::to_string(mPlayerCoins.load());
+	aJson += "}";
+	return aJson;
+}
+
+std::string WebControlServer::BuildResponse(int theStatus, const char* theStatusText,
+	const std::string& theContentType, const std::string& theBody) const
+{
+	std::string aResponse = "HTTP/1.1 " + std::to_string(theStatus) + " " + theStatusText + "\r\n";
+	aResponse += "Content-Type: " + theContentType + "\r\n";
+	aResponse += "Content-Length: " + std::to_string(theBody.size()) + "\r\n";
+	aResponse += "Cache-Control: no-store\r\n";
+	aResponse += "Connection: close\r\n";
+	aResponse += "\r\n";
+	aResponse += theBody;
+	return aResponse;
+}
+
+std::string WebControlServer::BuildIndexHtml() const
+{
+	return R"HTML(<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PvZ 控制面板</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0f172a; --card:#1b2336; --muted:#272f42; --border:#334155;
+  --fg:#f8fafc; --fg-muted:#94a3b8;
+  --accent:#22c55e; --accent-dim:#16a34a;
+  --warn:#f59e0b; --danger:#ef4444;
+  --radius:10px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;padding:12px 12px calc(16px + var(--safe-b));
+  font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--fg);
+  max-width:720px;margin:0 auto;
+}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 0 12px}
+h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
+.conn{font-size:12px;color:var(--fg-muted);white-space:nowrap}
+.conn.off{color:var(--danger)}
+
+/* 状态区：紧凑网格 */
+.stats{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;
+}
+.stat{
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  padding:9px 10px;min-width:0;
+}
+.stat .k{font-size:11px;color:var(--fg-muted);display:block;margin-bottom:2px}
+.stat .v{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat.wide{grid-column:span 3}
+.stat.wide .v{font-size:14px;font-weight:600}
+
+/* 分组卡片 */
+.group{
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  margin-bottom:10px;overflow:hidden;
+}
+.group h2{
+  font-size:12px;margin:0;padding:9px 12px 7px;color:var(--fg-muted);
+  font-weight:600;letter-spacing:.06em;
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+
+/* 开关行：整行可点，触控区 >=44px */
+.row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 12px;min-height:46px;cursor:pointer;
+  border-bottom:1px solid rgba(255,255,255,.04);
+  user-select:none;
+}
+.row:last-child{border-bottom:0}
+.row:active{background:rgba(255,255,255,.03)}
+.row .label{font-size:14px;min-width:0}
+.row .note{font-size:11px;color:var(--warn);margin-left:6px}
+.switch{position:relative;width:44px;height:26px;flex:none;pointer-events:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.slider{
+  position:absolute;inset:0;background:var(--muted);border-radius:26px;
+  transition:background .16s ease;
+}
+.slider:before{
+  content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;
+  background:#fff;border-radius:50%;
+  transition:transform .16s ease;
+}
+input:checked+.slider{background:var(--accent)}
+input:checked+.slider:before{transform:translateX(18px)}
+input:focus-visible+.slider{outline:2px solid #fff;outline-offset:2px}
+
+/* 倍速 */
+.speed{padding:10px 12px 12px}
+.speed .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.speed .val{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.speed .val small{font-size:12px;color:var(--fg-muted);font-weight:500;margin-left:2px}
+input[type=range]{
+  width:100%;height:28px;margin:0;background:transparent;accent-color:var(--accent);
+  cursor:pointer;
+}
+.ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--fg-muted);
+  font-variant-numeric:tabular-nums;padding:0 2px}
+
+/* 危险操作 */
+.actions{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:12px}
+.btn{
+  min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--border);
+  background:var(--muted);color:var(--fg);font:inherit;font-weight:600;
+  cursor:pointer;transition:background .12s,transform .08s;
+}
+.btn:hover{background:#333c52}
+.btn:active{transform:scale(.98)}
+.btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.btn.danger{border-color:#7f2a2a;background:#3a1f24;color:#fecaca}
+.btn.danger:hover{background:#4a252b}
+
+.hint{font-size:11px;color:var(--fg-muted);padding:0 12px 10px;line-height:1.6}
+kbd{
+  display:inline-block;min-width:18px;padding:0 4px;border-radius:4px;
+  background:var(--muted);border:1px solid var(--border);
+  font:600 11px/16px ui-monospace,Menlo,Consolas,monospace;text-align:center;
+}
+
+@media (min-width:560px){
+  .stats{grid-template-columns:repeat(7,1fr)}
+  .stat.wide{grid-column:span 7}
+}
+@media (prefers-reduced-motion:reduce){
+  .slider,.slider:before,.btn{transition:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>植物大战僵尸 · 控制面板</h1>
+  <span class="conn" id="conn">连接中</span>
+</header>
+
+<section class="stats" aria-label="游戏状态">
+  <div class="stat"><span class="k">阳光</span><span class="v" id="sun">-</span></div>
+  <div class="stat"><span class="k">关卡</span><span class="v" id="level">-</span></div>
+  <div class="stat"><span class="k">波次</span><span class="v" id="wave">-</span></div>
+  <div class="stat"><span class="k">僵尸</span><span class="v" id="zombies">-</span></div>
+  <div class="stat"><span class="k">植物</span><span class="v" id="plants">-</span></div>
+  <div class="stat"><span class="k">金币</span><span class="v" id="coins">-</span></div>
+  <div class="stat wide"><span class="k">状态</span><span class="v" id="scene">-</span></div>
+</section>
+
+<section class="group">
+  <h2>辅助显示</h2>
+  <label class="row"><span class="label">显示血条与数值</span>
+    <span class="switch"><input type="checkbox" id="bars"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">子弹伤害值</span>
+    <span class="switch"><input type="checkbox" id="proj"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">伤害飘字</span>
+    <span class="switch"><input type="checkbox" id="dmgtext"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">植物倒计时</span>
+    <span class="switch"><input type="checkbox" id="plantcd"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">出怪预测</span>
+    <span class="switch"><input type="checkbox" id="wavepred"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">显示名称</span>
+    <span class="switch"><input type="checkbox" id="names"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">僵尸移速</span>
+    <span class="switch"><input type="checkbox" id="zspeed"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">DPS 与阳光效率</span>
+    <span class="switch"><input type="checkbox" id="stats"><span class="slider"></span></span></label>
+</section>
+
+<section class="group">
+  <h2>资源与种植</h2>
+  <label class="row"><span class="label">自动捡阳光</span>
+    <span class="switch"><input type="checkbox" id="auto"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">自动捡金币</span>
+    <span class="switch"><input type="checkbox" id="autocoin"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">无限阳光<span class="note" id="sunNote"></span></span>
+    <span class="switch"><input type="checkbox" id="infsun"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">种植不消耗阳光</span>
+    <span class="switch"><input type="checkbox" id="freeplant"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">种植无冷却</span>
+    <span class="switch"><input type="checkbox" id="nocd"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">显示种植冷却</span>
+    <span class="switch"><input type="checkbox" id="cooldown"><span class="slider"></span></span></label>
+</section>
+
+<section class="group">
+  <h2>战斗</h2>
+  <label class="row"><span class="label">植物无敌</span>
+    <span class="switch"><input type="checkbox" id="god"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">暂停刷怪</span>
+    <span class="switch"><input type="checkbox" id="pausespawn"><span class="slider"></span></span></label>
+  <div class="speed">
+    <div class="top">
+      <span>游戏倍速</span>
+      <span class="val"><span id="speedVal">1</span><small>x</small></span>
+    </div>
+    <input type="range" id="speed" min="1" max="32" step="1" value="1" aria-label="游戏倍速">
+    <div class="ticks"><span>1</span><span>8</span><span>16</span><span>24</span><span>32</span></div>
+  </div>
+</section>
+
+<section class="group">
+  <h2>立即动作</h2>
+  <div class="actions">
+    <button class="btn" id="btnCoins" type="button">+1000 金币</button>
+    <button class="btn" id="btnClear" type="button">清场</button>
+    <button class="btn" id="btnGraves" type="button">清墓碑</button>
+    <button class="btn danger" id="btnWin" type="button">直接通关</button>
+  </div>
+  <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
+</section>
+
+<p class="hint" style="padding:0 2px">
+  键盘快捷键：<kbd>F1</kbd> 自动捡阳光 · <kbd>F2</kbd> 血条 · <kbd>F3</kbd> 倍速 ·
+  <kbd>F4</kbd> 子弹伤害 · <kbd>F5</kbd> 飘字 · <kbd>F6</kbd> 种植冷却 ·
+  <kbd>F7</kbd> 无限阳光 · <kbd>F8</kbd> 无冷却 · <kbd>F9</kbd> 免费种植 ·
+  <kbd>F10</kbd> 植物倒计时 · <kbd>F11</kbd> 出怪预测 · <kbd>F12</kbd> 无敌
+</p>
+
+<script>
+const $ = id => document.getElementById(id);
+const SCENES = {0:'加载中',1:'主菜单',2:'关卡开场',3:'游戏中',4:'僵尸胜利',5:'结算',6:'制作人员',7:'挑战'};
+const TOGGLES = [
+  ['auto','auto'], ['bars','bars'], ['proj','proj'], ['dmgtext','dmgtext'],
+  ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
+  ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
+  ['names','names'], ['zspeed','zspeed'], ['autocoin','autocoin'], ['stats','stats'],
+];
+const STATE_KEYS = {
+  bars:'healthBars', proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
+  infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
+  pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
+  auto:'autoSun', names:'unitNames', zspeed:'zombieSpeed', autocoin:'autoCoins',
+  stats:'stats',
+};
+
+async function send(params){
+  try { await fetch('/api/set?' + params); } catch(e) {}
+}
+
+TOGGLES.forEach(([id, param]) => {
+  $(id).addEventListener('change', () => send(param + '=' + ($(id).checked ? 1 : 0)));
+});
+$('speed').addEventListener('input', () => { $('speedVal').textContent = $('speed').value; });
+$('speed').addEventListener('change', () => send('speed=' + $('speed').value));
+
+$('btnCoins').addEventListener('click', () => send('addcoins=1000'));
+$('btnClear').addEventListener('click', () => {
+  if (confirm('清场：杀死当前所有僵尸？')) send('clear=1');
+});
+$('btnGraves').addEventListener('click', () => {
+  if (confirm('清除所有墓碑与弹坑？')) send('cleargraves=1');
+});
+$('btnWin').addEventListener('click', () => {
+  if (confirm('直接通关：立即结束本关？')) send('win=1');
+});
+
+function setConn(ok){
+  const el = $('conn');
+  el.textContent = ok ? '已连接' : '连接断开';
+  el.className = 'conn' + (ok ? '' : ' off');
+}
+
+let lastState = null;
+async function poll(){
+  try {
+    const s = await (await fetch('/api/state')).json();
+    lastState = s;
+    setConn(true);
+    $('sun').textContent = s.sun;
+    $('level').textContent = s.hasBoard ? s.level : '-';
+    $('wave').textContent = s.hasBoard ? (s.wave + '/' + s.waves) : '-';
+    $('zombies').textContent = s.zombies;
+    $('plants').textContent = s.plants;
+    $('coins').textContent = s.coins;
+    $('scene').textContent = s.paused ? '已暂停' : (SCENES[s.scene] || ('场景 ' + s.scene));
+    // 不覆盖用户正在操作的控件
+    TOGGLES.forEach(([id]) => {
+      if (document.activeElement !== $(id)) $(id).checked = !!s[STATE_KEYS[id]];
+    });
+    if (document.activeElement !== $('speed')) {
+      $('speed').value = s.speed;
+      $('speedVal').textContent = s.speed;
+    }
+    $('sunNote').textContent = (s.sunScoreMode && s.infiniteSun) ? '本关已自动停用' : '';
+  } catch(e) {
+    setConn(false);
+  }
+}
+setInterval(poll, 500);
+poll();
+</script>
+</body>
+</html>
+)HTML";
+}
+
+void WebControlServer::PollCommands()
+{
+	// 仅主线程调用：把网页请求落到游戏状态上
+	int aSpeed = mPendingSpeed.exchange(-1);
+	if (aSpeed >= 1 && mApp)
+	{
+		mApp->mGameSpeed = aSpeed;
+		mGameSpeed.store(aSpeed);
+	}
+
+	int aAuto = mPendingAutoSun.exchange(-1);
+	if (aAuto >= 0 && mApp)
+	{
+		mApp->mAutoCollectSun = (aAuto != 0);
+		mAutoCollectSun.store(mApp->mAutoCollectSun);
+	}
+
+	int aBars = mPendingHealthBars.exchange(-1);
+	if (aBars >= 0 && mApp)
+	{
+		mApp->mShowHealthBars = (aBars != 0);
+		mShowHealthBars.store(mApp->mShowHealthBars);
+	}
+
+	int aProj = mPendingProjDamage.exchange(-1);
+	if (aProj >= 0 && mApp)
+	{
+		mApp->mShowProjectileDamage = (aProj != 0);
+		mShowProjectileDamage.store(mApp->mShowProjectileDamage);
+	}
+
+	int aDmgText = mPendingDamageText.exchange(-1);
+	if (aDmgText >= 0 && mApp)
+	{
+		mApp->mShowDamageText = (aDmgText != 0);
+		mShowDamageText.store(mApp->mShowDamageText);
+	}
+
+	int aCooldown = mPendingCooldown.exchange(-1);
+	if (aCooldown >= 0 && mApp)
+	{
+		mApp->mShowCooldown = (aCooldown != 0);
+		mShowCooldown.store(mApp->mShowCooldown);
+	}
+
+	int aInfSun = mPendingInfiniteSun.exchange(-1);
+	if (aInfSun >= 0 && mApp)
+	{
+		mApp->mInfiniteSun = (aInfSun != 0);
+		mInfiniteSun.store(mApp->mInfiniteSun);
+	}
+
+	int aNoCd = mPendingNoCooldown.exchange(-1);
+	if (aNoCd >= 0 && mApp)
+	{
+		mApp->mNoCooldown = (aNoCd != 0);
+		mNoCooldown.store(mApp->mNoCooldown);
+	}
+
+	int aFreePlant = mPendingFreePlanting.exchange(-1);
+	if (aFreePlant >= 0 && mApp)
+	{
+		mApp->mFreePlanting = (aFreePlant != 0);
+		mFreePlanting.store(mApp->mFreePlanting);
+	}
+
+	int aGod = mPendingGodMode.exchange(-1);
+	if (aGod >= 0 && mApp)
+	{
+		mApp->mGodMode = (aGod != 0);
+		mGodMode.store(mApp->mGodMode);
+	}
+
+	int aPauseSpawn = mPendingPauseSpawn.exchange(-1);
+	if (aPauseSpawn >= 0 && mApp)
+	{
+		mApp->mPauseSpawning = (aPauseSpawn != 0);
+		mPauseSpawning.store(mApp->mPauseSpawning);
+	}
+
+	int aPlantCd = mPendingPlantCountdown.exchange(-1);
+	if (aPlantCd >= 0 && mApp)
+	{
+		mApp->mShowPlantCountdown = (aPlantCd != 0);
+		mShowPlantCountdown.store(mApp->mShowPlantCountdown);
+	}
+
+	int aWavePred = mPendingWavePrediction.exchange(-1);
+	if (aWavePred >= 0 && mApp)
+	{
+		mApp->mShowWavePrediction = (aWavePred != 0);
+		mShowWavePrediction.store(mApp->mShowWavePrediction);
+	}
+
+	int aNames = mPendingUnitNames.exchange(-1);
+	if (aNames >= 0 && mApp)
+	{
+		mApp->mShowUnitNames = (aNames != 0);
+		mShowUnitNames.store(mApp->mShowUnitNames);
+	}
+
+	int aZSpeed = mPendingZombieSpeed.exchange(-1);
+	if (aZSpeed >= 0 && mApp)
+	{
+		mApp->mShowZombieSpeed = (aZSpeed != 0);
+		mShowZombieSpeed.store(mApp->mShowZombieSpeed);
+	}
+
+	int aAutoCoin = mPendingAutoCoins.exchange(-1);
+	if (aAutoCoin >= 0 && mApp)
+	{
+		mApp->mAutoCollectCoins = (aAutoCoin != 0);
+		mAutoCollectCoins.store(mApp->mAutoCollectCoins);
+	}
+
+	// 一次性动作：必须在主线程执行
+	int aAddCoins = mPendingAddCoins.exchange(-1);
+	if (aAddCoins > 0)
+	{
+		// 玩家金币存在 PlayerInfo；没有 Board（主菜单）时也要能加
+		bool aOk = false;
+		if (mApp && mApp->mPlayerInfo)
+		{
+			if (mApp->mBoard)
+				aOk = mApp->mBoard->AddPlayerCoins(aAddCoins);
+			else
+			{
+				mApp->mPlayerInfo->AddCoins(aAddCoins);
+				aOk = true;
+			}
+		}
+		PvzpLogLn("Web: add {} coins {}", aAddCoins, aOk ? "applied" : "rejected");
+	}
+
+	int aWin = mPendingWinLevel.exchange(-1);
+	if (aWin >= 0)
+	{
+		bool aOk = mApp && mApp->mBoard && mApp->mBoard->WinLevelNow();
+		PvzpLogLn("Web: win level request {}", aOk ? "applied" : "rejected");
+	}
+
+	int aClear = mPendingClearZombies.exchange(-1);
+	if (aClear >= 0)
+	{
+		bool aOk = mApp && mApp->mBoard && mApp->mGameScene == GameScenes::SCENE_PLAYING;
+		if (aOk)
+			mApp->mBoard->ClearAllZombies();
+		PvzpLogLn("Web: clear zombies request {}", aOk ? "applied" : "rejected");
+	}
+
+	int aStats = mPendingStats.exchange(-1);
+	if (aStats >= 0 && mApp)
+	{
+		mApp->mShowStats = (aStats != 0);
+		mShowStats.store(mApp->mShowStats);
+	}
+
+	int aClearGraves = mPendingClearGraves.exchange(-1);
+	if (aClearGraves >= 0)
+	{
+		bool aOk = mApp && mApp->mBoard && mApp->mBoard->ClearGravesAndCraters();
+		PvzpLogLn("Web: clear graves and craters request {}", aOk ? "applied" : "rejected");
+	}
+
+	// 同步键盘改动的状态回网页
+	if (mApp)
+	{
+		if (mAutoCollectSun.load() != mApp->mAutoCollectSun)
+			mAutoCollectSun.store(mApp->mAutoCollectSun);
+		if (mShowHealthBars.load() != mApp->mShowHealthBars)
+			mShowHealthBars.store(mApp->mShowHealthBars);
+		if (mGameSpeed.load() != mApp->mGameSpeed)
+			mGameSpeed.store(mApp->mGameSpeed);
+		if (mShowProjectileDamage.load() != mApp->mShowProjectileDamage)
+			mShowProjectileDamage.store(mApp->mShowProjectileDamage);
+		if (mShowDamageText.load() != mApp->mShowDamageText)
+			mShowDamageText.store(mApp->mShowDamageText);
+		if (mShowCooldown.load() != mApp->mShowCooldown)
+			mShowCooldown.store(mApp->mShowCooldown);
+		if (mInfiniteSun.load() != mApp->mInfiniteSun)
+			mInfiniteSun.store(mApp->mInfiniteSun);
+		if (mNoCooldown.load() != mApp->mNoCooldown)
+			mNoCooldown.store(mApp->mNoCooldown);
+		if (mFreePlanting.load() != mApp->mFreePlanting)
+			mFreePlanting.store(mApp->mFreePlanting);
+		if (mGodMode.load() != mApp->mGodMode)
+			mGodMode.store(mApp->mGodMode);
+		if (mPauseSpawning.load() != mApp->mPauseSpawning)
+			mPauseSpawning.store(mApp->mPauseSpawning);
+		if (mShowPlantCountdown.load() != mApp->mShowPlantCountdown)
+			mShowPlantCountdown.store(mApp->mShowPlantCountdown);
+		if (mShowWavePrediction.load() != mApp->mShowWavePrediction)
+			mShowWavePrediction.store(mApp->mShowWavePrediction);
+		if (mShowUnitNames.load() != mApp->mShowUnitNames)
+			mShowUnitNames.store(mApp->mShowUnitNames);
+		if (mShowZombieSpeed.load() != mApp->mShowZombieSpeed)
+			mShowZombieSpeed.store(mApp->mShowZombieSpeed);
+		if (mAutoCollectCoins.load() != mApp->mAutoCollectCoins)
+			mAutoCollectCoins.store(mApp->mAutoCollectCoins);
+		if (mShowStats.load() != mApp->mShowStats)
+			mShowStats.store(mApp->mShowStats);
+	}
+}
+
+void WebControlServer::PublishState()
+{
+	// 仅主线程调用：把游戏状态写进原子量供网页读取
+	if (!mApp)
+		return;
+
+	mState.mGameMode.store(static_cast<int>(mApp->mGameMode));
+	mState.mGameScene.store(static_cast<int>(mApp->mGameScene));
+
+	// 玩家金币在主菜单也要显示（mPlayerInfo 选档前可能为空）
+	mPlayerCoins.store(mApp->mPlayerInfo ? mApp->mPlayerInfo->mCoins : 0);
+
+	Board* aBoard = mApp->mBoard;
+	mState.mHasBoard.store(aBoard != nullptr);
+	if (!aBoard)
+		return;
+
+	// 网页据此提示「无限阳光在此关卡已自动失效」
+	mSunScoreMode.store(aBoard->IsSunScoreGameMode());
+
+	mState.mSunMoney.store(aBoard->mSunMoney);
+	mState.mLevel.store(aBoard->mLevel);
+	mState.mCurrentWave.store(aBoard->mCurrentWave);
+	mState.mNumWaves.store(aBoard->mNumWaves);
+	mState.mPaused.store(aBoard->mPaused);
+
+	int aZombies = 0;
+	for (Zombie* aZombie : aBoard->mZombies)
+	{
+		if (!aZombie->mDead && !aZombie->IsDeadOrDying())
+			aZombies++;
+	}
+	mState.mZombieCount.store(aZombies);
+
+	int aPlants = 0;
+	for (Plant* aPlant : aBoard->mPlants)
+	{
+		if (!aPlant->mDead)
+			aPlants++;
+	}
+	mState.mPlantCount.store(aPlants);
+}

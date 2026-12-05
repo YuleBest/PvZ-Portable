@@ -189,6 +189,7 @@ Board::Board(LawnApp* theApp)
 	mBackground = BackgroundType::BACKGROUND_1_DAY;
 	mMainCounter = 0;
 	mBoardUpdateCounter = 0;
+	ResetStats();
 	mTutorialState = TutorialState::TUTORIAL_OFF;
 	mTutorialTimer = -1;
 	mTutorialParticleID = ParticleSystemID::PARTICLESYSTEMID_NULL;
@@ -1327,6 +1328,7 @@ void Board::InitLevel()
 {
 	mMainCounter = 0;
 	mBoardUpdateCounter = 0;
+	ResetStats();
 	mEnableGraveStones = false;
 	mSodPosition = 0;
 	mPrevBoardResult = mApp->mBoardResult;
@@ -5235,9 +5237,70 @@ void Board::NextWaveComing()
 	}
 }
 
+bool Board::WinLevelNow()
+{
+	// 仅在正常游戏进行中可用；禅境花园与智慧树没有通关概念
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return false;
+	if (mGameModeIsNoWin())
+		return false;
+	// 已在结算流程中，避免重复触发打乱倒计时
+	if (mLevelComplete || mBoardFadeOutCounter >= 0 || mNextSurvivalStageCounter > 0)
+		return false;
+
+	mApp->mBoardResult = BoardResult::BOARDRESULT_WON;
+
+	if (IsLastStandStageWithRepick())
+	{
+		mCurrentWave = mNumWaves;
+		RemoveAllZombies();
+		FadeOutLevel();
+	}
+	else if ((mApp->IsScaryPotterLevel() && !IsFinalScaryPotterStage()) || mApp->IsEndlessIZombie(mApp->mGameMode))
+	{
+		RemoveAllZombies();
+		FadeOutLevel();
+	}
+	else if (mApp->IsSurvivalMode())
+	{
+		mCurrentWave = mNumWaves;
+		RemoveAllZombies();
+		FadeOutLevel();
+	}
+	else
+	{
+		RemoveAllZombies();
+		FadeOutLevel();
+		mBoardFadeOutCounter = 200;
+	}
+	return true;
+}
+
+bool Board::mGameModeIsNoWin() const
+{
+	// 禅境花园、智慧树没有通关概念；生存无尽不存在最终阶段
+	GameMode aMode = mApp->mGameMode;
+	return aMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN ||
+		aMode == GameMode::GAMEMODE_TREE_OF_WISDOM ||
+		(aMode >= GameMode::GAMEMODE_SURVIVAL_ENDLESS_STAGE_1 &&
+		 aMode <= GameMode::GAMEMODE_SURVIVAL_ENDLESS_STAGE_5);
+}
+
+void Board::ClearAllZombies()
+{
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return;
+
+	RemoveAllZombies();
+}
+
 void Board::UpdateZombieSpawning()
 {
 	if (mApp->mGameMode == GameMode::GAMEMODE_UPSELL || mApp->mGameMode == GameMode::GAMEMODE_INTRO)
+		return;
+
+	// 暂停刷怪：只停波次与墓碑冒怪，种植、阳光与僵尸行走均不受影响
+	if (mApp->mPauseSpawning)
 		return;
 
 	if (mFinalWaveSoundCounter > 0)
@@ -5634,6 +5697,7 @@ void Board::SetTutorialState(TutorialState theTutorialState)
 void Board::UpdateGame()
 {
 	UpdateGameObjects();
+	UpdateDamageTexts();
 	if (StageHasFog() && mFogBlownCountDown > 0)
 	{
 		float aMaxFogOffset = 1065.0f - LeftFogColumn() * 80.0f;
@@ -5655,6 +5719,12 @@ void Board::UpdateGame()
 		return;
 
 	mMainCounter++;
+
+	// 无限阳光：每帧补满到原生上限 9990（UI 按 4 位设计，不会溢出）
+	// 老虎机与水族馆把阳光当分数用，强制补满会直接触发通关奖励，因此这两关自动失效
+	if (mApp->mInfiniteSun && !IsSunScoreGameMode())
+		mSunMoney = 9990;
+
 	UpdateSunSpawning();
 	UpdateZombieSpawning();
 	UpdateIce();
@@ -7488,6 +7558,13 @@ void Board::DrawUITop(Graphics* g)
 	mToolTip->Draw(g);
 	DrawDebugText(g);
 	DrawDebugObjectRects(g);
+	DrawHealthBars(g);
+	DrawProjectileDamage(g);
+	DrawDamageTexts(g);
+	DrawPlantCountdowns(g);
+	DrawWavePrediction(g);
+	DrawUnitNames(g);
+	DrawStatsPanel(g);
 }
 
 void Board::Draw(Graphics* g)
@@ -7520,6 +7597,628 @@ void Board::Draw(Graphics* g)
 
 	mDrawCount++;
 	DrawGameObjects(g);
+}
+
+void Board::DrawHealthBars(Graphics* g)
+{
+	if (!mApp->mShowHealthBars)
+		return;
+
+	const int aBarWidth = 46;
+	const int aBarHeight = 5;
+
+	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色；上方显示「当前/最大」数值
+	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction, int theHealth, int theMaxHealth)
+	{
+		float aClamped = std::clamp(theFraction, 0.0f, 1.0f);
+		int aLeft = theCenterX - aBarWidth / 2;
+
+		g->SetColor(Color(0, 0, 0, 200));
+		g->FillRect(aLeft - 1, theTopY - 1, aBarWidth + 2, aBarHeight + 2);
+
+		int aRed = aClamped > 0.5f ? static_cast<int>((1.0f - aClamped) * 2.0f * 255.0f) : 255;
+		int aGreen = aClamped > 0.5f ? 255 : static_cast<int>(aClamped * 2.0f * 255.0f);
+		g->SetColor(Color(aRed, aGreen, 0));
+		g->FillRect(aLeft, theTopY, static_cast<int>(aBarWidth * aClamped), aBarHeight);
+
+		// 数值文字：先画黑色描边再画白字，保证在任何背景上都清晰
+		if (Sexy::FONT_PICO129)
+		{
+			std::string aText = std::format("{}", theHealth);
+			// 血量按「当前/最大」显示，数值过大时只显示当前值以免遮挡
+			if (theMaxHealth > 0 && theMaxHealth < 10000)
+				aText = std::format("{}/{}", theHealth, theMaxHealth);
+
+			int aTextX = theCenterX;
+			int aTextY = theTopY - 13;
+			for (int aDx = -1; aDx <= 1; aDx++)
+			{
+				for (int aDy = -1; aDy <= 1; aDy++)
+				{
+					if (aDx == 0 && aDy == 0)
+						continue;
+					PvzpDrawString(g, aText, aTextX + aDx, aTextY + aDy, Sexy::FONT_PICO129,
+						Color(0, 0, 0, 220), DrawStringJustification::DS_ALIGN_CENTER);
+				}
+			}
+			PvzpDrawString(g, aText, aTextX, aTextY, Sexy::FONT_PICO129,
+				Color(255, 255, 255), DrawStringJustification::DS_ALIGN_CENTER);
+		}
+	};
+
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead || aPlant->mPlantMaxHealth <= 0)
+			continue;
+		// 被蹦极僵尸抓走的植物由僵尸绘制，不在正常列表中，这里跳过
+		if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+			continue;
+		Rect aRect = aPlant->GetPlantRect();
+		// 花盆/莲叶等有视觉高度偏移，用它让血条贴近精灵顶部
+		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aPlant->mSeedType, aPlant->mPlantCol, aPlant->mRow);
+		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY + static_cast<int>(aOffsetY) - 8,
+			static_cast<float>(aPlant->mPlantHealth) / static_cast<float>(aPlant->mPlantMaxHealth),
+			aPlant->mPlantHealth, aPlant->mPlantMaxHealth);
+	}
+
+	for (Zombie* aZombie : mZombies)
+	{
+		if (aZombie->mDead)
+			continue;
+		// 死亡动画中、尚未入场、UI 展示用的僵尸不画血条
+		if (aZombie->IsDeadOrDying() || !aZombie->IsOnBoard())
+			continue;
+		// Boss 血量已由顶部进度条显示，且其碰撞矩形不适用于普通血条
+		if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS)
+			continue;
+
+		Rect aRect = aZombie->GetZombieRect();
+		// 僵尸总血量 = 身体 + 头盔 + 护盾
+		int aTotalHealth = aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth;
+		int aTotalMaxHealth = aZombie->mBodyMaxHealth + aZombie->mHelmMaxHealth + aZombie->mShieldMaxHealth;
+		if (aTotalMaxHealth <= 0)
+			continue;
+		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
+			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth),
+			aTotalHealth, aTotalMaxHealth);
+	}
+}
+
+// 带黑色描边的文字：先画 8 邻域黑字再画中心彩色字，保证任何背景上都可读
+static void PvzpDrawOutlinedString(Graphics* g, std::string_view theText, int theX, int theY,
+	_Font* theFont, const Color& theColor)
+{
+	if (!theFont)
+		return;
+
+	for (int aDx = -1; aDx <= 1; aDx++)
+	{
+		for (int aDy = -1; aDy <= 1; aDy++)
+		{
+			if (aDx == 0 && aDy == 0)
+				continue;
+			PvzpDrawString(g, theText, theX + aDx, theY + aDy, theFont,
+				Color(0, 0, 0, 220), DrawStringJustification::DS_ALIGN_CENTER);
+		}
+	}
+	PvzpDrawString(g, theText, theX, theY, theFont, theColor, DrawStringJustification::DS_ALIGN_CENTER);
+}
+
+// 把 tick 数格式化为「秒.十分之一秒」
+static std::string PvzpFormatTicks(int theTicks)
+{
+	int aClamped = std::max(theTicks, 0);
+	int aTenths = aClamped / 10;
+	return std::format("{}.{}s", aTenths / 10, aTenths % 10);
+}
+
+void Board::DrawPlantCountdowns(Graphics* g)
+{
+	if (!mApp->mShowPlantCountdown || !Sexy::FONT_PICO129)
+		return;
+
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead || aPlant->mSquished)
+			continue;
+		if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+			continue;
+		// 莲叶、花盆、南瓜与主体植物同格，倒计时只画主体
+		SeedType aType = aPlant->mSeedType;
+		if (aType == SeedType::SEED_LILYPAD || aType == SeedType::SEED_FLOWERPOT ||
+			aType == SeedType::SEED_PUMPKINSHELL || aType == SeedType::SEED_IMITATER)
+			continue;
+		// 睡眠中的植物计数器冻结，显示会卡住
+		if (aPlant->mIsAsleep)
+			continue;
+		// 禅境花园/智慧树里 UpdateAbilities 早退，所有计数器都不递减，
+		// 显示会冻结在初始值（如阳光菇成长恒为 120.0s）
+		if (!aPlant->IsInPlay())
+			continue;
+
+		// mStateCountdown / mLaunchCounter 是多植物共用的字段，必须同时判断类型与状态
+		int aTicks = -1;
+		Color aColor(255, 255, 255);
+		PlantState aState = aPlant->mState;
+
+		switch (aType)
+		{
+		case SeedType::SEED_POTATOMINE:
+			// 土豆地雷：武装倒计时 15 秒
+			if (aState == PlantState::STATE_NOTREADY)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(255, 200, 80);
+			}
+			else if (aState == PlantState::STATE_POTATO_RISING)
+			{
+				aTicks = 0;	// 计时已结束，只剩出土动画
+				aColor = Color(200, 255, 120);
+			}
+			break;
+
+		case SeedType::SEED_CHOMPER:
+			// 大嘴花：咬合 0.7 秒，咀嚼 40 秒
+			if (aState == PlantState::STATE_CHOMPER_BITING)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(255, 200, 80);
+			}
+			else if (aState == PlantState::STATE_CHOMPER_DIGESTING)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(255, 120, 120);
+			}
+			break;
+
+		case SeedType::SEED_COBCANNON:
+			// 玉米加农炮：装填 5 秒/30 秒
+			if (aState == PlantState::STATE_COBCANNON_ARMING)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(255, 200, 80);
+			}
+			break;
+
+		case SeedType::SEED_MAGNETSHROOM:
+		case SeedType::SEED_GOLD_MAGNET:
+			// 磁力菇：吸取金属后的充能
+			if (aState == PlantState::STATE_MAGNETSHROOM_CHARGING)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(255, 120, 120);
+			}
+			break;
+
+		case SeedType::SEED_CHERRYBOMB:
+		case SeedType::SEED_JALAPENO:
+		case SeedType::SEED_ICESHROOM:
+		case SeedType::SEED_DOOMSHROOM:
+		case SeedType::SEED_BLOVER:
+		case SeedType::SEED_INSTANT_COFFEE:
+			// 一次性植物：引信倒计时
+			aTicks = aPlant->mDoSpecialCountdown;
+			aColor = Color(255, 90, 90);
+			break;
+
+		case SeedType::SEED_SUNFLOWER:
+		case SeedType::SEED_TWINSUNFLOWER:
+		case SeedType::SEED_MARIGOLD:
+			// 生产植物：距下次产出
+			aTicks = aPlant->mLaunchCounter;
+			aColor = Color(255, 235, 120);
+			break;
+
+		case SeedType::SEED_SUNSHROOM:
+			// 阳光菇有两个并行计时：mStateCountdown 是成长（120 秒），
+			// mLaunchCounter 是产阳光。小状态优先显示成长倒计时
+			if (aState == PlantState::STATE_SUNSHROOM_SMALL)
+			{
+				aTicks = aPlant->mStateCountdown;
+				aColor = Color(150, 255, 200);
+			}
+			else if (aState == PlantState::STATE_SUNSHROOM_GROWING)
+			{
+				aTicks = -1;	// 成长动画期间没有可读计时
+			}
+			else
+			{
+				aTicks = aPlant->mLaunchCounter;
+				aColor = Color(255, 235, 120);
+			}
+			break;
+
+		case SeedType::SEED_SCAREDYSHROOM:
+			// 胆小菇害怕时计数器被强制重置为满值，不显示
+			if (aState != PlantState::STATE_SCAREDYSHROOM_SCARED)
+				aTicks = aPlant->mLaunchCounter;
+			break;
+
+		default:
+			// 射手类：距下次开火尝试
+			if (aPlant->mSubclass == PlantSubClass::SUBCLASS_SHOOTER && aPlant->mLaunchRate > 0)
+				aTicks = aPlant->mLaunchCounter;
+			break;
+		}
+
+		if (aTicks < 0)
+			continue;
+
+		Rect aRect = aPlant->GetPlantRect();
+		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aType, aPlant->mPlantCol, aPlant->mRow);
+		// 血条顶边在 -8，血量数值基线在 -21，倒计时再往上 13 像素避免重叠
+		int aX = aRect.mX + aRect.mWidth / 2;
+		int aY = aRect.mY + static_cast<int>(aOffsetY) - 34;
+		PvzpDrawOutlinedString(g, PvzpFormatTicks(aTicks), aX, aY,
+			Sexy::FONT_PICO129, aColor);
+	}
+}
+
+void Board::DrawUnitNames(Graphics* g)
+{
+	if ((!mApp->mShowUnitNames && !mApp->mShowZombieSpeed) || !Sexy::FONT_PICO129)
+		return;
+
+	// 顶部 UI 占位：种子栏 y=0..87（x 10..456），菜单按钮 x 681..798、y -10..36。
+	// 头顶文字在第 0 行会落进这些区域，需要下压；草坪中部的最小值也要留够字形高度，
+	// 否则气球/巨人等 rect 顶部很低的僵尸，文字基线会落在屏幕外被裁掉
+	auto ClampTop = [](int theY, int theX) -> int
+	{
+		int aMin = 14;		// 文字基线下限，保证字形完整显示
+		if (theX >= 10 && theX <= 456)
+			aMin = 92;		// 种子栏下方
+		else if (theX >= 681 && theX <= 798)
+			aMin = 42;		// 菜单按钮下方
+		return std::max(theY, aMin);
+	};
+
+	for (Plant* aPlant : mPlants)
+	{
+		if (aPlant->mDead || aPlant->mSquished)
+			continue;
+		if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+			continue;
+
+		SeedType aType = aPlant->mSeedType;
+		if (aType <= SeedType::SEED_NONE || aType >= SeedType::NUM_SEED_TYPES)
+			continue;
+
+		const PlantDefinition& aDef = GetPlantDefinition(aType);
+		if (!aDef.mPlantName)
+			continue;
+
+		// 先翻译成中文；翻译缺失时回退到英文键名，避免显示 <Missing XXX>
+		std::string aKey = std::format("[{}]", aDef.mPlantName);
+		std::string_view aName = PvzpStringTryTranslate(aKey).value_or(aDef.mPlantName);
+
+		Rect aRect = aPlant->GetPlantRect();
+		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aType, aPlant->mPlantCol, aPlant->mRow);
+		// 血条 -8、血量数值 -21、倒计时 -34，名称再往上
+		int aX = aRect.mX + aRect.mWidth / 2;
+		int aY = ClampTop(aRect.mY + static_cast<int>(aOffsetY) - 47, aX);
+		PvzpDrawOutlinedString(g, aName, aX, aY, Sexy::FONT_PICO129, Color(180, 220, 255));
+	}
+
+	for (Zombie* aZombie : mZombies)
+	{
+		if (aZombie->mDead || aZombie->IsDeadOrDying() || !aZombie->IsOnBoard())
+			continue;
+
+		ZombieType aZType = aZombie->mZombieType;
+		// 蹦极与僵王没有常规水平移动，碰撞矩形也不适用于头顶标签
+		if (aZType == ZombieType::ZOMBIE_BUNGEE || aZType == ZombieType::ZOMBIE_BOSS)
+			continue;
+		if (aZType <= ZombieType::ZOMBIE_INVALID || aZType >= ZombieType::NUM_ZOMBIE_TYPES)
+			continue;
+
+		const ZombieDefinition& aDef = gZombieDefs[aZType];
+		if (!aDef.mZombieName)
+			continue;
+
+		Rect aRect = aZombie->GetZombieRect();
+		int aX = aRect.mX + aRect.mWidth / 2;
+
+		// 先定名称位置，移速固定在其上方 13 像素。两行各自 clamp 会在都触底时重叠，
+		// 所以以名称为基准向上排；名称下限要留出上面那行的空间（14 + 13）
+		int aNameY = ClampTop(aRect.mY - 34, aX);
+		if (mApp->mShowUnitNames && mApp->mShowZombieSpeed)
+			aNameY = std::max(aNameY, 27);	// 移速行才能落在 14 以上
+
+		if (mApp->mShowUnitNames)
+		{
+			std::string aKey = std::format("[{}]", aDef.mZombieName);
+			std::string_view aName = PvzpStringTryTranslate(aKey).value_or(aDef.mZombieName);
+			// 血条 -8、血量数值 -21，名称放 -34（原先用 -21 会与血量数值重叠）
+			PvzpDrawOutlinedString(g, aName, aX, aNameY, Sexy::FONT_PICO129, Color(255, 200, 200));
+		}
+
+		if (mApp->mShowZombieSpeed)
+		{
+			// 单位：格/秒。1 格 = 80 像素，1 tick = 10ms（100 tick/秒）
+			// 注意用「格/s」而非「格/秒」：所有内置字体的字形表都没有「秒」字
+			float aSpeed = std::abs(aZombie->mVelX) * 1.25f;
+			// 进食、被定身、死亡时实际不移动
+			if (aZombie->mIsEating || aZombie->IsImmobilizied())
+				aSpeed = 0.0f;
+			// 冰冻减速（游戏自身用 0.4 近似）
+			else if (aZombie->IsMovingAtChilledSpeed())
+				aSpeed *= 0.4f;
+
+			std::string aText = std::format("{:.2f}格/s", aSpeed);
+			// 同时显示名称时上移一行，否则与名称同高
+			int aSpeedY = mApp->mShowUnitNames ? aNameY - 13 : aNameY;
+			PvzpDrawOutlinedString(g, aText, aX, aSpeedY, Sexy::FONT_PICO129, Color(160, 255, 180));
+		}
+	}
+}
+
+void Board::ResetStats()
+{
+	for (StatBucket& aBucket : mStatBuckets)
+	{
+		aBucket.mTick = 0;
+		aBucket.mDamage = 0;
+		aBucket.mSun = 0;
+	}
+}
+
+void Board::RecordDamage(int theAmount)
+{
+	if (theAmount <= 0)
+		return;
+
+	uint32_t aSlot = mMainCounter % STAT_SLOTS;
+	if (mStatBuckets[aSlot].mTick != mMainCounter)
+	{
+		mStatBuckets[aSlot].mTick = mMainCounter;
+		mStatBuckets[aSlot].mDamage = 0;
+		mStatBuckets[aSlot].mSun = 0;
+	}
+	mStatBuckets[aSlot].mDamage += theAmount;
+}
+
+void Board::RecordSun(int theAmount)
+{
+	if (theAmount <= 0)
+		return;
+
+	uint32_t aSlot = mMainCounter % STAT_SLOTS;
+	if (mStatBuckets[aSlot].mTick != mMainCounter)
+	{
+		mStatBuckets[aSlot].mTick = mMainCounter;
+		mStatBuckets[aSlot].mDamage = 0;
+		mStatBuckets[aSlot].mSun = 0;
+	}
+	mStatBuckets[aSlot].mSun += theAmount;
+}
+
+int Board::SumRecentDamage() const
+{
+	int aSum = 0;
+	for (const StatBucket& aBucket : mStatBuckets)
+	{
+		// 无符号减法处理 mMainCounter 回绕；mTick 为 0 表示空桶
+		if (aBucket.mTick != 0 && mMainCounter - aBucket.mTick <= STAT_WINDOW_TICKS)
+			aSum += aBucket.mDamage;
+	}
+	return aSum;
+}
+
+int Board::SumRecentSun() const
+{
+	int aSum = 0;
+	for (const StatBucket& aBucket : mStatBuckets)
+	{
+		if (aBucket.mTick != 0 && mMainCounter - aBucket.mTick <= STAT_WINDOW_TICKS)
+			aSum += aBucket.mSun;
+	}
+	return aSum;
+}
+
+void Board::DrawStatsPanel(Graphics* g)
+{
+	if (!mApp->mShowStats || !Sexy::FONT_PICO129)
+		return;
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return;
+
+	// 窗口 500 tick = 5 游戏秒。用游戏时间而非真实时间，倍速下数值才可比
+	float aDps = static_cast<float>(SumRecentDamage()) / 5.0f;
+	// 阳光产出效率按分钟计：5 秒窗口换算到 60 秒
+	float aSunPerMin = static_cast<float>(SumRecentSun()) / 5.0f * 60.0f;
+
+	const int aPanelX = 610;
+	const int aPanelY = 40;
+	const int aPanelW = 180;
+	const int aPanelH = 30;
+
+	g->SetColor(Color(0, 0, 0, 150));
+	g->FillRect(aPanelX, aPanelY, aPanelW, aPanelH);
+
+	// 「秒」字不在字形表里，单位用 s / min
+	PvzpDrawOutlinedString(g, std::format("{:.1f} DPS", aDps),
+		aPanelX + aPanelW / 2, aPanelY + 11, Sexy::FONT_PICO129, Color(255, 235, 80));
+	PvzpDrawOutlinedString(g, std::format("{:.1f} 阳光/min", aSunPerMin),
+		aPanelX + aPanelW / 2, aPanelY + 24, Sexy::FONT_PICO129, Color(180, 255, 180));
+}
+
+bool Board::ClearGravesAndCraters()
+{
+	// 只在正常游戏进行中可用，避免与开场墓碑升起演出交错
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return false;
+
+	int aCleared = 0;
+	for (GridItem* aGridItem : mGridItems)
+	{
+		if (aGridItem->mDead)
+			continue;
+		// mGridItems 里还有梯子、耙子、传送门、惊吓罐等，必须严格按类型过滤
+		if (aGridItem->mGridItemType == GridItemType::GRIDITEM_GRAVESTONE)
+		{
+			aGridItem->GridItemDie();	// 只标死，槽位由 ProcessDeleteQueue 回收
+			mGravesCleared++;
+			aCleared++;
+		}
+		else if (aGridItem->mGridItemType == GridItemType::GRIDITEM_CRATER)
+		{
+			aGridItem->GridItemDie();
+			aCleared++;
+		}
+	}
+	return aCleared > 0;
+}
+
+bool Board::AddPlayerCoins(int theAmount)
+{
+	// 玩家金币存在 PlayerInfo 里（不是 Board::mCoins，那是 Coin 对象数组）
+	if (!mApp->mPlayerInfo || theAmount == 0)
+		return false;
+
+	mApp->mPlayerInfo->AddCoins(theAmount);	// 内部 clamp 到 0..99999
+	ShowCoinBank();							// 刷新关卡内金币栏显示
+	return true;
+}
+
+void Board::DrawWavePrediction(Graphics* g)
+{
+	if (!mApp->mShowWavePrediction || !Sexy::FONT_PICO129)
+		return;
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return;
+	// mCurrentWave 是「下一波索引」，刷完最后一波后等于 mNumWaves
+	if (mCurrentWave < 0 || mCurrentWave >= mNumWaves || mCurrentWave >= MAX_ZOMBIE_WAVES)
+		return;
+
+	// 统计下一波各类型数量。僵尸类型在 InitLevel 时已固化，可准确预测；
+	// 行号是刷怪瞬间用全局 RNG 抽的，无法提前得知，因此只显示类型。
+	int aCounts[NUM_ZOMBIE_TYPES] = {};
+	int aTotal = 0;
+	for (int i = 0; i < MAX_ZOMBIES_IN_WAVE; i++)
+	{
+		ZombieType aType = mZombiesInWave[mCurrentWave][i];
+		if (aType == ZombieType::ZOMBIE_INVALID)
+			break;
+		if (aType >= 0 && aType < NUM_ZOMBIE_TYPES)
+		{
+			aCounts[aType]++;
+			aTotal++;
+		}
+	}
+	if (aTotal == 0)
+		return;
+
+	const int aPanelX = 610;
+	const int aPanelW = 180;
+	const int aLineH = 13;
+	int aRows = 0;
+	for (int i = 0; i < NUM_ZOMBIE_TYPES; i++)
+	{
+		if (aCounts[i] > 0)
+			aRows++;
+	}
+	int aPanelH = 20 + aRows * aLineH + 6;
+	int aPanelY = 90;
+
+	g->SetColor(Color(0, 0, 0, 150));
+	g->FillRect(aPanelX, aPanelY, aPanelW, aPanelH);
+
+	// 标题：波次 + 距离下一波的倒计时
+	std::string aTitle = std::format("下一波 {}/{}  {}", mCurrentWave + 1, mNumWaves,
+		PvzpFormatTicks(std::max(mZombieCountDown, 0)));
+	PvzpDrawOutlinedString(g, aTitle, aPanelX + aPanelW / 2, aPanelY + 12,
+		Sexy::FONT_PICO129, Color(255, 235, 80));
+
+	// 各类型一行：数量 × 名称。mZombieName 是资源键，用 [KEY] 交给翻译系统转中文
+	int aY = aPanelY + 26;
+	for (int i = 0; i < NUM_ZOMBIE_TYPES; i++)
+	{
+		if (aCounts[i] <= 0)
+			continue;
+
+		// 先单独翻译名称再拼接：PvzpStringTranslate 只处理以 [ 开头的整串，
+		// 把 [KEY] 嵌进 "N x [KEY]" 会导致不翻译而显示英文键名
+		std::string_view aRawName = PvzpStringTranslate(
+			std::format("[{}]", gZombieDefs[i].mZombieName));
+		std::string aLine = std::format("{} x {}", aCounts[i], aRawName);
+		PvzpDrawOutlinedString(g, aLine, aPanelX + 8, aY,
+			Sexy::FONT_PICO129, Color(255, 255, 255));
+		aY += aLineH;
+	}
+}
+
+void Board::DrawProjectileDamage(Graphics* g)
+{
+	if (!mApp->mShowProjectileDamage || !Sexy::FONT_PICO129)
+		return;
+
+	for (Projectile* aProjectile : mProjectiles)
+	{
+		if (aProjectile->mDead)
+			continue;
+
+		const ProjectileDefinition& aDef = aProjectile->GetProjectileDef();
+		if (aDef.mDamage <= 0)
+			continue;
+
+		// 子弹中心上方；mPosZ 是抛射高度
+		int aCenterX = static_cast<int>(aProjectile->mPosX) + aProjectile->mWidth / 2;
+		int aTopY = static_cast<int>(aProjectile->mPosY + aProjectile->mPosZ) - 4;
+		PvzpDrawOutlinedString(g, std::format("{}", aDef.mDamage), aCenterX, aTopY,
+			Sexy::FONT_PICO129, Color(255, 235, 80));
+	}
+}
+
+void Board::AddDamageText(float theX, float theY, int theAmount)
+{
+	if (theAmount <= 0 || !mApp->mShowDamageText)
+		return;
+
+	// 限制同时存在的飘字数量，避免高倍速下大量子弹命中时堆积
+	if (mDamageTexts.size() >= 80)
+		return;
+
+	DamageText aText;
+	aText.mX = theX;
+	aText.mY = theY;
+	aText.mAmount = theAmount;
+	aText.mAge = 0;
+	aText.mLife = 85;		// 约 0.85 秒（100 tick/秒）
+	mDamageTexts.push_back(aText);
+}
+
+void Board::UpdateDamageTexts()
+{
+	for (size_t i = 0; i < mDamageTexts.size();)
+	{
+		mDamageTexts[i].mAge++;
+		// 向上飘动：寿命延长后放慢速度，避免飘出屏幕
+		mDamageTexts[i].mY -= 0.5f;
+		if (mDamageTexts[i].mAge >= mDamageTexts[i].mLife)
+			mDamageTexts.erase(mDamageTexts.begin() + i);
+		else
+			i++;
+	}
+}
+
+void Board::DrawDamageTexts(Graphics* g)
+{
+	if (!Sexy::FONT_PICO129)
+		return;
+
+	for (const DamageText& aText : mDamageTexts)
+	{
+		// 前 55% 时间完全不透明，之后逐渐淡出
+		float aProgress = static_cast<float>(aText.mAge) / static_cast<float>(aText.mLife);
+		float aFade = aProgress < 0.55f ? 1.0f : 1.0f - (aProgress - 0.55f) / 0.45f;
+		int aAlpha = static_cast<int>(std::clamp(aFade, 0.0f, 1.0f) * 255.0f);
+		if (aAlpha <= 0)
+			continue;
+
+		PvzpDrawOutlinedString(g, std::format("-{}", aText.mAmount),
+			static_cast<int>(aText.mX), static_cast<int>(aText.mY),
+			Sexy::FONT_PICO129, Color(255, 90, 90, aAlpha));
+	}
 }
 
 void Board::SetMustacheMode(bool theEnableMustache)
@@ -7683,6 +8382,81 @@ void Board::DoTypingCheck(KeyCode theKey)
 void Board::KeyDown(KeyCode theKey)
 {
 	DoTypingCheck(theKey);
+
+	// --- 玩家辅助功能：无需 -cheat 参数，始终可用 ---
+	if (theKey == KeyCode::KEYCODE_F1)
+	{
+		mApp->mAutoCollectSun = !mApp->mAutoCollectSun;
+		PvzpLogLn("Auto collect sun: {}", mApp->mAutoCollectSun ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F2)
+	{
+		mApp->mShowHealthBars = !mApp->mShowHealthBars;
+		PvzpLogLn("Health bars: {}", mApp->mShowHealthBars ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F3)
+	{
+		// 循环：1x → 2x → 4x → 8x → 16x → 32x → 1x
+		mApp->mGameSpeed = mApp->mGameSpeed >= 32 ? 1 : std::min(mApp->mGameSpeed * 2, 32);
+		PvzpLogLn("Game speed: {}x", mApp->mGameSpeed);
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F4)
+	{
+		mApp->mShowProjectileDamage = !mApp->mShowProjectileDamage;
+		PvzpLogLn("Projectile damage: {}", mApp->mShowProjectileDamage ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F5)
+	{
+		mApp->mShowDamageText = !mApp->mShowDamageText;
+		PvzpLogLn("Damage text: {}", mApp->mShowDamageText ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F6)
+	{
+		mApp->mShowCooldown = !mApp->mShowCooldown;
+		PvzpLogLn("Seed cooldown: {}", mApp->mShowCooldown ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F7)
+	{
+		mApp->mInfiniteSun = !mApp->mInfiniteSun;
+		PvzpLogLn("Infinite sun: {}", mApp->mInfiniteSun ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F8)
+	{
+		mApp->mNoCooldown = !mApp->mNoCooldown;
+		PvzpLogLn("No cooldown: {}", mApp->mNoCooldown ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F9)
+	{
+		mApp->mFreePlanting = !mApp->mFreePlanting;
+		PvzpLogLn("Free planting: {}", mApp->mFreePlanting ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F10)
+	{
+		mApp->mShowPlantCountdown = !mApp->mShowPlantCountdown;
+		PvzpLogLn("Plant countdown: {}", mApp->mShowPlantCountdown ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F11)
+	{
+		mApp->mShowWavePrediction = !mApp->mShowWavePrediction;
+		PvzpLogLn("Wave prediction: {}", mApp->mShowWavePrediction ? "ON" : "OFF");
+		return;
+	}
+	if (theKey == KeyCode::KEYCODE_F12)
+	{
+		mApp->mGodMode = !mApp->mGodMode;
+		PvzpLogLn("God mode: {}", mApp->mGodMode ? "ON" : "OFF");
+		return;
+	}
 
 	if (mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO &&
 		mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&
@@ -8523,8 +9297,31 @@ int Board::CountCoinsBeingCollected()
 	return aCount;
 }
 
+bool Board::IsSunScoreGameMode() const
+{
+	// 老虎机与水族馆把阳光当分数：强制补满会直接触发通关奖励
+	return mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_SLOT_MACHINE ||
+		mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZOMBIQUARIUM;
+}
+
+bool Board::IsFreePlantingActive() const
+{
+	// 免费种植是独立开关，任何模式都可用；
+	// 无限阳光在小游戏关自动失效，但仍能让种植不扣款
+	if (mApp->mFreePlanting)
+		return true;
+
+	return mApp->mInfiniteSun;
+}
+
 bool Board::TakeSunMoney(int theAmount)
 {
+	if (IsFreePlantingActive())
+	{
+		// 免费种植 / 无限阳光：允许购买但不扣款
+		return true;
+	}
+
 	if (CanTakeSunMoney(theAmount))
 	{
 		mSunMoney -= theAmount;
@@ -8538,6 +9335,9 @@ bool Board::TakeSunMoney(int theAmount)
 
 bool Board::CanTakeSunMoney(int theAmount)
 {
+	if (IsFreePlantingActive())
+		return true;
+
 	return theAmount <= mSunMoney + CountSunBeingCollected();
 }
 

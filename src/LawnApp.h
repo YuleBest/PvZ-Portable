@@ -95,6 +95,28 @@ public:
 	int								mMaxPlays;
 	int								mMaxTime;
 	bool							mEasyPlantingCheat;
+	// --- 玩家辅助功能（无需 -cheat / PVZP_DEBUG） ---
+	bool							mAutoCollectSun;		// 自动捡阳光
+	bool							mShowHealthBars;		// 显示僵尸/植物血条
+	int								mGameSpeed;				// 倍速，1-32
+	bool							mShowProjectileDamage;	// 显示飞行中子弹的伤害
+	bool							mShowDamageText;		// 子弹命中时飘出伤害数字
+	bool							mShowCooldown;			// 显示植物种植冷却
+	bool							mInfiniteSun;			// 无限阳光（小游戏关自动禁用）
+	bool							mNoCooldown;			// 种植无冷却
+	bool							mFreePlanting;			// 种植不消耗阳光（独立于无限阳光，小游戏关也可用）
+	bool							mGodMode;				// 植物无敌（每帧回满血量）
+	bool							mPauseSpawning;			// 暂停刷怪
+	bool							mShowPlantCountdown;	// 显示植物倒计时（土豆地雷武装、攻击间隔等）
+	bool							mShowWavePrediction;	// 显示出怪预测（下一波僵尸类型）
+	bool							mShowUnitNames;			// 显示植物与僵尸名称
+	bool							mShowZombieSpeed;		// 显示僵尸移动速度
+	bool							mAutoCollectCoins;		// 自动捡金币
+	bool							mShowStats;				// 显示 DPS 与阳光产出效率
+	// --- 网页控制面板 ---
+	bool							mWebControlEnabled;
+	std::string						mWebControlBind;
+	int								mWebControlPort;
 	std::unique_ptr<PoolEffect>		mPoolEffect;
 	std::unique_ptr<ZenGarden>		mZenGarden;
 	std::unique_ptr<EffectSystem>	mEffectSystem;

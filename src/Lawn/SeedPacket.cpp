@@ -681,6 +681,31 @@ void SeedPacket::Draw(Graphics* g)
 		}
 
 		DrawSeedPacket(g, mOffsetX, 0.0f, mPacketType, mImitaterType, aPercentDark, aGrayness, aDrawCost, true);
+
+		// 冷却显示：只在真正冷却中显示（拿起未种下、Beghouled 等 mRefreshTime==0 的情况不算）
+		if (mApp->mShowCooldown && !mActive && mRefreshing && mRefreshTime > 0 && Sexy::FONT_PICO129)
+		{
+			int aRemainingTicks = std::max(mRefreshTime - mRefreshCounter, 0);
+			// 1 tick = 10ms；用整数十分位截断，避免浮点格式化在边界处进位
+			int aTenths = aRemainingTicks / 10;
+			std::string aTimeStr = std::format("{}.{}s", aTenths / 10, aTenths % 10);
+
+			int aCenterX = mOffsetX + mWidth / 2;
+			// 放在卡片中上部：基线 50 会与第一行植物的血条数值（约 y=59）重叠
+			int aBaselineY = 28;
+			for (int aDx = -1; aDx <= 1; aDx++)
+			{
+				for (int aDy = -1; aDy <= 1; aDy++)
+				{
+					if (aDx == 0 && aDy == 0)
+						continue;
+					PvzpDrawString(g, aTimeStr, aCenterX + aDx, aBaselineY + aDy, Sexy::FONT_PICO129,
+						Color(0, 0, 0, 220), DrawStringJustification::DS_ALIGN_CENTER);
+				}
+			}
+			PvzpDrawString(g, aTimeStr, aCenterX, aBaselineY, Sexy::FONT_PICO129,
+				Color(120, 255, 160), DrawStringJustification::DS_ALIGN_CENTER);
+		}
 	}
 }
 
@@ -891,8 +916,17 @@ void SeedPacket::WasPlanted()
 	else
 	{
 		mTimesUsed++;
-		mRefreshing = true;
-		mRefreshTime = Plant::GetRefreshTime(mPacketType, mImitaterType);
+		if (mApp->mNoCooldown)
+		{
+			// 种植无冷却：卡片保持可用
+			mActive = true;
+			FlashIfReady();
+		}
+		else
+		{
+			mRefreshing = true;
+			mRefreshTime = Plant::GetRefreshTime(mPacketType, mImitaterType);
+		}
 	}
 }
 

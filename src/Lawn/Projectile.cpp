@@ -494,6 +494,7 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 		if (IsZombieHitBySplash(aZombie))
 		{
 			unsigned int aDamageFlags = GetDamageFlags(aZombie);
+			int aBefore = aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth + aZombie->mFlyingHealth;
 			if (aZombie == theZombie)
 			{
 				aZombie->TakeDamage(aOriginalDamage, aDamageFlags);
@@ -501,6 +502,14 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 			else
 			{
 				aZombie->TakeDamage(aSplashDamage, aDamageFlags);
+			}
+			// 飘字：按实际造成的伤害显示
+			int aDelta = aBefore - (aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth + aZombie->mFlyingHealth);
+			if (aDelta > 0)
+			{
+				Rect aRect = aZombie->GetZombieRect();
+				mBoard->AddDamageText(static_cast<float>(aRect.mX + aRect.mWidth / 2),
+					static_cast<float>(aRect.mY), aDelta);
 			}
 		}
 	}
@@ -836,7 +845,20 @@ void Projectile::DoImpact(Zombie* theZombie)
 	else if (theZombie)
 	{
 		unsigned int aDamageFlags = GetDamageFlags(theZombie);
+		// 飘字：按命中前后总血量差显示实际造成的伤害
+		int aBefore = theZombie->mBodyHealth + theZombie->mHelmHealth + theZombie->mShieldHealth + theZombie->mFlyingHealth;
 		theZombie->TakeDamage(GetProjectileDef().mDamage, aDamageFlags);
+		if (mBoard)
+		{
+			int aAfter = theZombie->mBodyHealth + theZombie->mHelmHealth + theZombie->mShieldHealth + theZombie->mFlyingHealth;
+			int aDelta = aBefore - aAfter;
+			if (aDelta > 0)
+			{
+				Rect aRect = theZombie->GetZombieRect();
+				mBoard->AddDamageText(static_cast<float>(aRect.mX + aRect.mWidth / 2),
+					static_cast<float>(aRect.mY), aDelta);
+			}
+		}
 	}
 
 	float aLastPosX = mPosX - mVelX;

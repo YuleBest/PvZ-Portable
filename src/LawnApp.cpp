@@ -20,6 +20,7 @@
  */
 
 #include <time.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <format>
@@ -39,6 +40,7 @@
 #include "Lawn/System/Music.h"
 #include "Lawn/System/SaveGame.h"
 #include "PvzpLib/PvzpDebug.h"
+#include "PvzpLib/WebControl.h"
 #include "PvzpLib/PvzpFoley.h"
 #include "PvzpLib/Attachment.h"
 #include "Lawn/System/PlayerInfo.h"
@@ -153,6 +155,26 @@ LawnApp::LawnApp()
 	mFirstTimeGameSelector = true;
 	mGameMode = GameMode::GAMEMODE_ADVENTURE;
 	mEasyPlantingCheat = false;
+	mAutoCollectSun = false;
+	mShowHealthBars = false;
+	mGameSpeed = 1;
+	mShowProjectileDamage = false;
+	mShowDamageText = false;
+	mShowCooldown = false;
+	mInfiniteSun = false;
+	mNoCooldown = false;
+	mFreePlanting = false;
+	mGodMode = false;
+	mPauseSpawning = false;
+	mShowPlantCountdown = false;
+	mShowWavePrediction = false;
+	mShowUnitNames = false;
+	mShowZombieSpeed = false;
+	mAutoCollectCoins = false;
+	mShowStats = false;
+	mWebControlEnabled = false;
+	mWebControlBind = "127.0.0.1";
+	mWebControlPort = 8730;
 	mAutoEnable3D = true;
 	Pvzp_SWTri_AddAllDrawTriFuncs();
 	mLoadingZombiesThreadCompleted = true;
@@ -229,6 +251,14 @@ LawnApp::~LawnApp()
 
 void LawnApp::Shutdown()
 {
+	// 停止网页控制面板并回收线程
+	if (gWebControl)
+	{
+		gWebControl->Stop();
+		delete gWebControl;
+		gWebControl = nullptr;
+	}
+
 	if (!mLoadingThreadCompleted)
 	{
 		mLoadingFailed = true;
@@ -1271,6 +1301,22 @@ void LawnApp::Start()
 	if (mLoadingFailed)
 		return;
 
+	if (mWebControlEnabled && gWebControl == nullptr)
+	{
+		gWebControl = new WebControlServer();
+		std::string aError;
+		if (gWebControl->Start(this, mWebControlBind, mWebControlPort, aError))
+		{
+			PvzpLogLn("Web control panel: http://{}:{}", mWebControlBind, gWebControl->GetPort());
+		}
+		else
+		{
+			PvzpLogLn("Web control panel disabled: {}", aError);
+			delete gWebControl;
+			gWebControl = nullptr;
+		}
+	}
+
 	SexyAppBase::Start();
 }
 
@@ -1287,6 +1333,30 @@ void LawnApp::HandleCmdLineParam(std::string_view theParamName, std::string_view
 		mCheatKeys = true;
 		mDebugKeysEnabled = true;
 #endif
+	}
+	else if (theParamName == "-web")
+	{
+		// 启动网页控制面板；默认只监听本机
+		mWebControlEnabled = true;
+	}
+	else if (theParamName == "-listen")
+	{
+		// 绑定地址，例如 0.0.0.0 可让局域网设备（手机）访问
+		mWebControlBind = std::string(theParamValue);
+	}
+	else if (theParamName == "-webport")
+	{
+		int aPort = 0;
+		try
+		{
+			aPort = std::stoi(std::string(theParamValue));
+		}
+		catch (...)
+		{
+			aPort = 0;
+		}
+		if (aPort > 0 && aPort < 65536)
+			mWebControlPort = aPort;
 	}
 	else
 	{
@@ -1553,6 +1623,13 @@ void LawnApp::UpdatePlayTimeStats()
 
 void LawnApp::UpdateFrames()
 {
+	// 网页控制面板：消费命令并发布状态快照（主线程）
+	if (gWebControl)
+	{
+		gWebControl->PollCommands();
+		gWebControl->PublishState();
+	}
+
 	if ((!mActive || mMinimized) && mBoard)
 	{
 		mBoard->ResetFPSStats();
@@ -1578,6 +1655,14 @@ void LawnApp::UpdateFrames()
 	else if (gFastMo)
 	{
 		aUpdateCount = 20;
+	}
+	else if (mGameSpeed > 1)
+	{
+		// 玩家倍速：仅在正常游戏场景生效，避免加速菜单、暂停对话框与 demo 回放
+		if (mBoard && !mBoard->mPaused && mGameScene == GameScenes::SCENE_PLAYING && !IsInDemoMode())
+		{
+			aUpdateCount = std::clamp(mGameSpeed, 1, 32);
+		}
 	}
 
 	for (int i = 0; i < aUpdateCount; i++)

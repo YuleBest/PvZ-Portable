@@ -439,6 +439,11 @@ void Coin::ScoreCoin()
 	{
 		int aSunValue = GetSunValue();
 		mBoard->AddSunMoney(aSunValue);
+		// 阳光产出统计：在这里记名义产出，而不是监听 AddSunMoney——后者会被
+		// 作弊键 0/9 调用把 999999 记进去；也不能用 mSunMoney 差值，它有 9990
+		// 上限，满阳光时捡 25 的差值是 0
+		if (mBoard)
+			mBoard->RecordSun(aSunValue);
 	}
 	else if (IsMoney())
 	{
@@ -742,7 +747,26 @@ void Coin::Update()
 	}
 	else if (!mIsBeingCollected)
 	{
-		UpdateFall();
+		// 自动捡阳光：阳光一出现就收集，不等落地
+		if (mApp->mAutoCollectSun && IsSun() && !mIsBeingCollected && !mDead)
+		{
+			PlayCollectSound();
+			Collect();
+			UpdateCollected();
+		}
+		// 自动捡金币：IsMoney() 只含银币/金币/钻石，不含奖励币、礼物、巧克力等
+		// 禅境花园排除：蜗牛专门捡落地的币，自动捡会让币永远不落地而架空它的行为
+		else if (mApp->mAutoCollectCoins && IsMoney() && !mIsBeingCollected && !mDead &&
+			mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN)
+		{
+			PlayCollectSound();
+			Collect();
+			UpdateCollected();
+		}
+		else
+		{
+			UpdateFall();
+		}
 	}
 	else
 	{
