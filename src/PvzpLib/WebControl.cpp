@@ -1816,10 +1816,19 @@ void WebControlServer::PublishState()
 		(mApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO ? 1 : 0);
 	// 在种子选择界面买槽位升级时关卡号不变，必须把槽位数也算进 key
 	int aLineupSlots = aBoard->mSeedBank ? aBoard->mSeedBank->mNumPackets : 0;
-	if (aLineupKey != mLineupKey || aLineupSlots != mLineupSlots)
+	// 商店购买的植物（机枪射手、双胞向日葵等）同样不改变关卡号与槽位数
+	int aLineupShopMask = 0;
+	for (int i = 0; i < 9; i++)
+	{
+		SeedType aShopSeed = static_cast<SeedType>(static_cast<int>(SeedType::SEED_GATLINGPEA) + i);
+		if (mApp->HasSeedType(aShopSeed))
+			aLineupShopMask |= 1 << i;
+	}
+	if (aLineupKey != mLineupKey || aLineupSlots != mLineupSlots || aLineupShopMask != mLineupShopMask)
 	{
 		mLineupKey = aLineupKey;
 		mLineupSlots = aLineupSlots;
+		mLineupShopMask = aLineupShopMask;
 		std::string aLineup = PvzpBuildLineupJson(aBoard);
 		std::lock_guard<std::mutex> aLock(mLineupMutex);
 		mLineupJson = std::move(aLineup);
