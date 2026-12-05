@@ -172,7 +172,7 @@ LawnApp::LawnApp()
 	mShowZombieSpeed = false;
 	mAutoCollectCoins = false;
 	mShowStats = false;
-	mWebControlEnabled = false;
+	mWebControlEnabled = true;	// 默认开启：Android 无法传启动参数，且同机浏览器可直接访问
 	mWebControlBind = "127.0.0.1";
 	mWebControlPort = 8730;
 	mAutoEnable3D = true;
@@ -1336,8 +1336,13 @@ void LawnApp::HandleCmdLineParam(std::string_view theParamName, std::string_view
 	}
 	else if (theParamName == "-web")
 	{
-		// 启动网页控制面板；默认只监听本机
+		// 兼容旧用法：网页面板现在默认开启，这个参数保留为显式开启
 		mWebControlEnabled = true;
+	}
+	else if (theParamName == "-noweb")
+	{
+		// 关闭网页控制面板（例如端口被占用时）
+		mWebControlEnabled = false;
 	}
 	else if (theParamName == "-listen")
 	{
