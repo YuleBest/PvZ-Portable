@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <filesystem>
 #include <cstdio>
 #include <format>
 #include <cstring>
@@ -192,6 +194,9 @@ void WebControlServer::Stop()
 	mStopRequested.store(true);
 	mRunning.store(false);
 
+	// 先停同步线程（它可能在做网络请求），再停 HTTP 服务线程
+	StopSync();
+
 	if (mThread.joinable())
 		mThread.join();
 
@@ -262,6 +267,17 @@ void WebControlServer::LoadConfig()
 			else if (aKey == "aiModel")		mAiModel = aVal;
 			else							mAiEffort = aVal;
 		}
+		// WebDAV 配置
+		else if (aKey == "webdavUrl" || aKey == "webdavUser" || aKey == "webdavPass" ||
+				 aKey == "webdavDir" || aKey == "webdavSyncCheats")
+		{
+			std::lock_guard<std::mutex> aLock(mWebDavMutex);
+			if (aKey == "webdavUrl")			mWebDav.mUrl = aVal;
+			else if (aKey == "webdavUser")		mWebDav.mUser = aVal;
+			else if (aKey == "webdavPass")		mWebDav.mPass = aVal;
+			else if (aKey == "webdavDir")		mWebDav.mRemoteDir = aVal;
+			else								mWebDav.mSyncCheats = aOn;
+		}
 	}
 	std::fclose(aFile);
 	// 用加载后的状态生成一份基准文本：如果文件本来就是规范化格式，
@@ -304,6 +320,14 @@ std::string WebControlServer::BuildConfigText()
 		aOut += std::format("aiModel={}\n", mAiModel);
 		aOut += std::format("aiEffort={}\n", mAiEffort);
 	}
+	{
+		std::lock_guard<std::mutex> aLock(mWebDavMutex);
+		aOut += std::format("webdavUrl={}\n", mWebDav.mUrl);
+		aOut += std::format("webdavUser={}\n", mWebDav.mUser);
+		aOut += std::format("webdavPass={}\n", mWebDav.mPass);
+		aOut += std::format("webdavDir={}\n", mWebDav.mRemoteDir.empty() ? "PvZPortable" : mWebDav.mRemoteDir);
+		aOut += std::format("webdavSyncCheats={}\n", mWebDav.mSyncCheats ? 1 : 0);
+	}
 
 	return aOut;
 }
@@ -323,6 +347,100 @@ void WebControlServer::SaveConfig()
 	{
 		mLastSavedConfig = aOut;
 		PvzpLogLn("Web control: config saved to {}", mConfigPath);
+	}
+}
+
+bool WebControlServer::StartSync()
+{
+	if (mSyncBusy.load())
+		return false;
+	if (!mApp)
+		return false;
+
+	// 同步会读写 userdata，游戏在关卡内时拒绝，避免与游戏自己的存档写入冲突
+	if (mApp->mBoard && mApp->mGameScene == GameScenes::SCENE_PLAYING)
+	{
+		std::lock_guard<std::mutex> aLock(mSyncMutex);
+		mSyncError = "请先退出关卡再同步存档";
+		mSyncStatus.store(static_cast<int>(AiStatus::ERROR));
+		return false;
+	}
+
+	{
+		std::lock_guard<std::mutex> aLock(mSyncMutex);
+		mSyncResult.clear();
+		mSyncError.clear();
+	}
+	mSyncBusy.store(true);
+	mSyncStatus.store(1);	// running
+
+	if (!mSyncThread.joinable())
+	{
+		mSyncStopRequested.store(false);
+		mSyncThread = std::thread(&WebControlServer::SyncWorkerLoop, this);
+	}
+	return true;
+}
+
+void WebControlServer::StopSync()
+{
+	mSyncStopRequested.store(true);
+	if (mSyncThread.joinable())
+		mSyncThread.join();
+}
+
+void WebControlServer::SyncWorkerLoop()
+{
+	while (!mSyncStopRequested.load())
+	{
+		if (!mSyncBusy.load())
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			continue;
+		}
+
+		WebDavConfig aConfig;
+		{
+			std::lock_guard<std::mutex> aLock(mWebDavMutex);
+			aConfig = mWebDav;
+		}
+
+		std::string aSaveDir = GetAppDataPath("");
+		std::string aUserDataDir = GetAppDataPath("userdata");
+		std::error_code anEc;
+		std::filesystem::create_directories(PathFromU8(aUserDataDir), anEc);
+
+		std::vector<std::string> aExtra;
+		if (aConfig.mSyncCheats)
+			aExtra.push_back(GetAppDataPath("cheats.cfg"));
+
+		WebDavSyncResult aResult;
+		std::string anError;
+		bool aOk = WebDavSync::Sync(aConfig, aUserDataDir, aExtra, aResult, anError);
+
+		std::string aSummary;
+		if (aOk)
+		{
+			aSummary = std::format("上传 {} · 下载 {} · 跳过 {} · 失败 {}",
+				aResult.mUploaded, aResult.mDownloaded, aResult.mSkipped, aResult.mFailed);
+			for (const std::string& aLine : aResult.mLog)
+				aSummary += "\n" + aLine;
+		}
+
+		{
+			std::lock_guard<std::mutex> aLock(mSyncMutex);
+			if (aOk)
+			{
+				mSyncResult = aSummary;
+				mSyncStatus.store(2);	// done
+			}
+			else
+			{
+				mSyncError = anError;
+				mSyncStatus.store(3);	// error
+			}
+		}
+		mSyncBusy.store(false);
 	}
 }
 
@@ -544,6 +662,93 @@ void WebControlServer::HandleClient(int theSocketFd)
 		aJson += "}";
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aJson);
 	}
+	else if (aPath == "/api/webdav/config")
+	{
+		if (aBody.empty())
+		{
+			// GET：回显配置
+			std::lock_guard<std::mutex> aLock(mWebDavMutex);
+			aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8",
+				std::format("{{\"url\":\"{}\",\"user\":\"{}\",\"pass\":\"{}\",\"dir\":\"{}\",\"syncCheats\":{}}}",
+					PvzpJsonEscape(mWebDav.mUrl), PvzpJsonEscape(mWebDav.mUser),
+					PvzpJsonEscape(mWebDav.mPass), PvzpJsonEscape(mWebDav.mRemoteDir),
+					mWebDav.mSyncCheats ? "true" : "false"));
+		}
+		else
+		{
+			// POST：保存配置
+			std::string aUrl, aUser, aPass, aDir, aCheats;
+			FindJsonString(aBody, "url", aUrl);
+			FindJsonString(aBody, "user", aUser);
+			FindJsonString(aBody, "pass", aPass);
+			FindJsonString(aBody, "dir", aDir);
+			FindJsonString(aBody, "syncCheats", aCheats);
+			{
+				std::lock_guard<std::mutex> aLock(mWebDavMutex);
+				if (!aUrl.empty() || !aUser.empty() || !aPass.empty())
+				{
+					mWebDav.mUrl = aUrl;
+					mWebDav.mUser = aUser;
+					mWebDav.mPass = aPass;
+				}
+				if (!aDir.empty())
+					mWebDav.mRemoteDir = aDir;
+				else if (mWebDav.mRemoteDir.empty())
+					mWebDav.mRemoteDir = "PvZPortable";
+				mWebDav.mSyncCheats = (aCheats == "true" || aCheats == "1");
+			}
+			aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", "{\"ok\":true}");
+		}
+	}
+	else if (aPath == "/api/webdav/status")
+	{
+		// 本地存档摘要（读文件，毫秒级，不需要工作线程）
+		std::string aLocal = WebDavSync::DescribeLocalSave(GetAppDataPath("userdata/user1.dat"));
+		std::string aJson = "{\"ok\":true";
+		aJson += std::format(",\"local\":\"{}\"", PvzpJsonEscape(aLocal));
+		{
+			std::lock_guard<std::mutex> aLock(mWebDavMutex);
+			aJson += std::format(",\"configured\":{}", mWebDav.mUrl.empty() ? "false" : "true");
+			aJson += std::format(",\"url\":\"{}\"", PvzpJsonEscape(mWebDav.mUrl));
+		}
+		aJson += "}";
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aJson);
+	}
+	else if (aPath == "/api/webdav/sync")
+	{
+		bool aOk = StartSync();
+		if (!aOk)
+		{
+			std::lock_guard<std::mutex> aLock(mSyncMutex);
+			aResponse = BuildResponse(400, "Bad Request", "application/json; charset=utf-8",
+				std::format("{{\"ok\":false,\"error\":\"{}\"}}",
+					PvzpJsonEscape(mSyncError.empty() ? "已有同步在进行" : mSyncError)));
+		}
+		else
+		{
+			aResponse = BuildResponse(202, "Accepted", "application/json; charset=utf-8",
+				"{\"ok\":true,\"status\":\"running\"}");
+		}
+	}
+	else if (aPath == "/api/webdav/syncstate")
+	{
+		int aStatus = mSyncStatus.load();
+		const char* aStatusStr = "idle";
+		if (aStatus == 1) aStatusStr = "running";
+		else if (aStatus == 2) aStatusStr = "done";
+		else if (aStatus == 3) aStatusStr = "error";
+
+		std::string aJson = std::format("{{\"status\":\"{}\"", aStatusStr);
+		{
+			std::lock_guard<std::mutex> aLock(mSyncMutex);
+			if (aStatus == 2)
+				aJson += std::format(",\"result\":\"{}\"", PvzpJsonEscape(mSyncResult));
+			else if (aStatus == 3)
+				aJson += std::format(",\"error\":\"{}\"", PvzpJsonEscape(mSyncError));
+		}
+		aJson += "}";
+		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aJson);
+	}
 	else if (aPath == "/api/lineup")
 	{
 		// 阵容数据直接读游戏对象，必须在主线程采集；HTTP 线程只拿到已生成的字符串
@@ -734,6 +939,15 @@ h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.01em}
 .ai-summary{
   margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--muted);
   font-size:13px;line-height:1.6;color:var(--fg);
+}
+.wd-status{font-size:12px;color:var(--fg-muted);margin:8px 0 4px;min-height:18px}
+.wd-status.run{color:var(--warn)}
+.wd-status.ok{color:var(--accent)}
+.wd-status.err{color:var(--danger)}
+.wd-log{
+  margin-top:6px;font-size:11px;color:var(--fg-muted);white-space:pre-wrap;
+  max-height:160px;overflow:auto;background:var(--muted);
+  padding:8px 10px;border-radius:8px;line-height:1.6;
 }
 .ai-reason{
   margin-top:8px;font-size:11px;color:var(--fg-muted);line-height:1.5;
@@ -951,6 +1165,31 @@ kbd{
       <summary>查看模型思考过程</summary>
       <div class="ai-reason" id="aiReason"></div>
     </details>
+  </div>
+</section>
+
+<section class="group">
+  <h2>存档同步（WebDAV）</h2>
+  <div style="padding:10px 12px 12px">
+    <div class="field">
+      <label for="wdUrl">WebDAV 地址</label>
+      <input type="text" id="wdUrl" placeholder="https://webdav.example.com" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="wdUser">用户名</label>
+      <input type="text" id="wdUser" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="wdPass">密码</label>
+      <input type="password" id="wdPass" autocomplete="off">
+    </div>
+    <label class="row" style="padding:0;min-height:42px">
+      <span class="label">同时同步作弊器配置</span>
+      <span class="switch"><input type="checkbox" id="wdCheats"><span class="slider"></span></span>
+    </label>
+    <button class="btn" id="btnSync" type="button" style="width:100%;margin-top:6px">同步存档</button>
+    <div class="wd-status" id="wdStatus"></div>
+    <div class="wd-log" id="wdLog" hidden></div>
   </div>
 </section>
 
@@ -1198,6 +1437,91 @@ async function aiPoll(){
 $('btnAi').addEventListener('click', aiSubmit);
 AI_FIELDS.forEach(id => $(id).addEventListener('change', saveAiConfig));
 
+// ---- WebDAV 存档同步 ----
+let syncPolling = false;
+const WD_FIELDS = ['wdUrl', 'wdUser', 'wdPass'];
+
+function setWdStatus(text, cls){
+  const el = $('wdStatus');
+  el.textContent = text;
+  el.className = 'wd-status' + (cls ? ' ' + cls : '');
+}
+
+async function loadWdConfig(){
+  try {
+    const c = await (await fetch('/api/webdav/config')).json();
+    if (c.url)  $('wdUrl').value = c.url;
+    if (c.user) $('wdUser').value = c.user;
+    if (c.pass) $('wdPass').value = c.pass;
+    $('wdCheats').checked = !!c.syncCheats;
+    refreshWdStatus();
+  } catch(e) {}
+}
+
+async function saveWdConfig(){
+  const c = {
+    url: $('wdUrl').value.trim(),
+    user: $('wdUser').value.trim(),
+    pass: $('wdPass').value.trim(),
+    syncCheats: $('wdCheats').checked,
+  };
+  try {
+    await fetch('/api/webdav/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(c),
+    });
+  } catch(e) {}
+}
+
+async function refreshWdStatus(){
+  try {
+    const d = await (await fetch('/api/webdav/status')).json();
+    if (d.local) setWdStatus('本地存档：' + d.local, 'ok');
+    else setWdStatus('本地暂无存档', '');
+  } catch(e) {}
+}
+
+async function doSync(){
+  await saveWdConfig();
+  $('wdLog').hidden = true;
+  $('wdLog').textContent = '';
+  setWdStatus('正在同步…', 'run');
+  try {
+    const r = await fetch('/api/webdav/sync', {method: 'POST'});
+    const d = await r.json();
+    if (!d.ok) { setWdStatus(d.error || '同步失败', 'err'); return; }
+    syncPolling = true;
+  } catch(e) {
+    setWdStatus('同步请求失败：' + e.message, 'err');
+  }
+}
+
+async function syncPoll(){
+  if (!syncPolling) return;
+  try {
+    const d = await (await fetch('/api/webdav/syncstate')).json();
+    if (d.status === 'running') { setWdStatus('同步中…', 'run'); return; }
+    syncPolling = false;
+    if (d.status === 'done') {
+      setWdStatus('同步完成', 'ok');
+      if (d.result) {
+        $('wdLog').textContent = d.result;
+        $('wdLog').hidden = false;
+      }
+      refreshWdStatus();
+    } else if (d.status === 'error') {
+      setWdStatus(d.error || '同步失败', 'err');
+    }
+  } catch(e) {
+    syncPolling = false;
+  }
+}
+
+$('btnSync').addEventListener('click', doSync);
+WD_FIELDS.forEach(id => $(id).addEventListener('change', saveWdConfig));
+$('wdCheats').addEventListener('change', saveWdConfig);
+
 let lastState = null;
 async function poll(){
   try {
@@ -1227,9 +1551,11 @@ async function poll(){
 setInterval(poll, 500);
 setInterval(loadLineup, 2000);
 setInterval(aiPoll, 1000);
+setInterval(syncPoll, 800);
 poll();
 loadLineup();
 loadAiConfig();
+loadWdConfig();
 </script>
 </body>
 </html>

@@ -6,6 +6,7 @@
  */
 
 #include "AiClient.h"
+#include "HttpClient.h"
 
 #include "Lineup.h"
 #include "PvzpDebug.h"
@@ -18,23 +19,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#if defined(__EMSCRIPTEN__) || defined(_WIN32)
-#define PVZP_AICLIENT_DISABLED 1
-#else
-#define PVZP_AICLIENT_DISABLED 0
-
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#include <openssl/err.h>
-#include <openssl/ssl.h>
-#endif
 
 namespace
 {
@@ -365,73 +349,6 @@ namespace
 		return theText.substr(aStart, aEnd - aStart + 1);
 	}
 
-#if !PVZP_AICLIENT_DISABLED
-	struct ParsedUrl
-	{
-		bool		mHttps = false;
-		std::string	mHost;
-		int			mPort = 80;
-		std::string	mPath = "/";
-	};
-
-	bool ParseUrl(const std::string& theUrl, ParsedUrl& theOut, std::string& theError)
-	{
-		std::string aRest = theUrl;
-		if (aRest.rfind("https://", 0) == 0)
-		{
-			theOut.mHttps = true;
-			theOut.mPort = 443;
-			aRest = aRest.substr(8);
-		}
-		else if (aRest.rfind("http://", 0) == 0)
-		{
-			theOut.mHttps = false;
-			theOut.mPort = 80;
-			aRest = aRest.substr(7);
-		}
-		else
-		{
-			theError = "URL 必须以 http:// 或 https:// 开头";
-			return false;
-		}
-
-		size_t aSlash = aRest.find('/');
-		std::string aHostPort = (aSlash == std::string::npos) ? aRest : aRest.substr(0, aSlash);
-		if (aSlash != std::string::npos)
-			theOut.mPath = aRest.substr(aSlash);
-
-		size_t aColon = aHostPort.rfind(':');
-		// 排除 IPv6 字面量里的冒号
-		if (aColon != std::string::npos && aHostPort.find(']') == std::string::npos)
-		{
-			theOut.mHost = aHostPort.substr(0, aColon);
-			try
-			{
-				theOut.mPort = std::stoi(aHostPort.substr(aColon + 1));
-			}
-			catch (...)
-			{
-				theError = "URL 端口无效";
-				return false;
-			}
-		}
-		else
-		{
-			theOut.mHost = aHostPort;
-		}
-
-		if (theOut.mHost.empty())
-		{
-			theError = "URL 缺少主机名";
-			return false;
-		}
-		// 去掉尾部斜杠后拼接固定路径，避免出现 //chat/completions
-		while (theOut.mPath.size() > 1 && theOut.mPath.back() == '/')
-			theOut.mPath.pop_back();
-		theOut.mPath += "/chat/completions";
-		return true;
-	}
-#endif
 }
 
 AiClient::~AiClient()
@@ -686,187 +603,28 @@ void AiClient::WorkerLoop()
 bool AiClient::DoHttpPost(const AiConfig& theConfig, const std::string& theBody,
 	std::string& theResponse, std::string& theError)
 {
-#if PVZP_AICLIENT_DISABLED
-	(void)theConfig;
-	(void)theBody;
-	theError = "当前平台不支持 AI 推荐";
-	return false;
-#else
-	ParsedUrl aUrl;
-	if (!ParseUrl(theConfig.mBaseUrl, aUrl, theError))
+	// 交给通用 HTTP 客户端；这里只负责拼 OpenAI 风格的头
+	std::vector<HttpHeader> aHeaders;
+	aHeaders.push_back({"Authorization", "Bearer " + theConfig.mApiKey});
+	aHeaders.push_back({"Content-Type", "application/json"});
+	aHeaders.push_back({"Accept", "application/json"});
+
+	std::string aUrl = theConfig.mBaseUrl;
+	while (!aUrl.empty() && aUrl.back() == '/')
+		aUrl.pop_back();
+	aUrl += "/chat/completions";
+
+	HttpResult aResult;
+	if (!PvzpHttpRequest("POST", aUrl, aHeaders, theBody, 90, aResult, theError))
 		return false;
 
-	// ---- DNS ----
-	addrinfo aHints{};
-	aHints.ai_family = AF_UNSPEC;
-	aHints.ai_socktype = SOCK_STREAM;
-	addrinfo* aRes = nullptr;
-	std::string aPortStr = std::to_string(aUrl.mPort);
-	if (getaddrinfo(aUrl.mHost.c_str(), aPortStr.c_str(), &aHints, &aRes) != 0 || !aRes)
+	if (aResult.mStatus < 200 || aResult.mStatus >= 300)
 	{
-		theError = "无法解析主机名：" + aUrl.mHost;
-		return false;
-	}
-
-	int aFd = -1;
-	for (addrinfo* aPtr = aRes; aPtr; aPtr = aPtr->ai_next)
-	{
-		aFd = ::socket(aPtr->ai_family, aPtr->ai_socktype, aPtr->ai_protocol);
-		if (aFd < 0)
-			continue;
-		if (::connect(aFd, aPtr->ai_addr, aPtr->ai_addrlen) == 0)
-			break;
-		::close(aFd);
-		aFd = -1;
-	}
-	freeaddrinfo(aRes);
-	if (aFd < 0)
-	{
-		theError = "无法连接 " + aUrl.mHost + ":" + aPortStr;
+		theError = std::format("HTTP {}：{}", aResult.mStatus,
+			aResult.mBody.substr(0, 300));
 		return false;
 	}
 
-	// 超时：AI 响应可能十几秒，留足余量
-	timeval aTimeout{};
-	aTimeout.tv_sec = 90;
-	::setsockopt(aFd, SOL_SOCKET, SO_RCVTIMEO, &aTimeout, sizeof(aTimeout));
-	::setsockopt(aFd, SOL_SOCKET, SO_SNDTIMEO, &aTimeout, sizeof(aTimeout));
-
-	SSL_CTX* aCtx = nullptr;
-	SSL* aSsl = nullptr;
-	if (aUrl.mHttps)
-	{
-		aCtx = SSL_CTX_new(TLS_client_method());
-		if (!aCtx)
-		{
-			::close(aFd);
-			theError = "无法创建 TLS 上下文";
-			return false;
-		}
-		// 必须验证证书链与主机名，不能关闭校验
-		SSL_CTX_set_default_verify_paths(aCtx);
-		SSL_CTX_set_verify(aCtx, SSL_VERIFY_PEER, nullptr);
-
-		aSsl = SSL_new(aCtx);
-		SSL_set_fd(aSsl, aFd);
-		SSL_set_tlsext_host_name(aSsl, aUrl.mHost.c_str());
-		SSL_set1_host(aSsl, aUrl.mHost.c_str());
-		if (SSL_connect(aSsl) != 1)
-		{
-			std::string aMsg = "TLS 握手失败";
-			char aBuf[256];
-			ERR_error_string_n(ERR_get_error(), aBuf, sizeof(aBuf));
-			aMsg += std::string("：") + aBuf;
-			SSL_free(aSsl);
-			SSL_CTX_free(aCtx);
-			::close(aFd);
-			theError = aMsg;
-			return false;
-		}
-	}
-
-	// ---- 发送请求 ----
-	std::string aRequest = "POST " + aUrl.mPath + " HTTP/1.1\r\n";
-	aRequest += "Host: " + aUrl.mHost + "\r\n";
-	aRequest += "Authorization: Bearer " + theConfig.mApiKey + "\r\n";
-	aRequest += "Content-Type: application/json\r\n";
-	aRequest += "Content-Length: " + std::to_string(theBody.size()) + "\r\n";
-	aRequest += "Accept: application/json\r\n";
-	aRequest += "Connection: close\r\n";
-	aRequest += "\r\n";
-	aRequest += theBody;
-
-	size_t aSent = 0;
-	while (aSent < aRequest.size())
-	{
-		ssize_t aWrite = aUrl.mHttps
-			? SSL_write(aSsl, aRequest.data() + aSent, static_cast<int>(aRequest.size() - aSent))
-			: ::send(aFd, aRequest.data() + aSent, aRequest.size() - aSent, 0);
-		if (aWrite <= 0)
-		{
-			if (aSsl) { SSL_free(aSsl); SSL_CTX_free(aCtx); }
-			::close(aFd);
-			theError = "发送请求失败";
-			return false;
-		}
-		aSent += static_cast<size_t>(aWrite);
-	}
-
-	// ---- 读取响应 ----
-	std::string aRaw;
-	char aBuffer[8192];
-	while (aRaw.size() < kMaxJsonBytes)
-	{
-		ssize_t aRead = aUrl.mHttps
-			? SSL_read(aSsl, aBuffer, sizeof(aBuffer))
-			: ::recv(aFd, aBuffer, sizeof(aBuffer), 0);
-		if (aRead <= 0)
-			break;
-		aRaw.append(aBuffer, static_cast<size_t>(aRead));
-	}
-
-	if (aSsl) { SSL_shutdown(aSsl); SSL_free(aSsl); SSL_CTX_free(aCtx); }
-	::close(aFd);
-
-	// ---- 分离响应头与响应体 ----
-	size_t aHeaderEnd = aRaw.find("\r\n\r\n");
-	if (aHeaderEnd == std::string::npos)
-	{
-		theError = "响应格式错误（缺少头部结束标记）";
-		return false;
-	}
-	std::string aHeaders = aRaw.substr(0, aHeaderEnd);
-	std::string aBody = aRaw.substr(aHeaderEnd + 4);
-
-	// 状态码
-	int aStatusCode = 0;
-	{
-		size_t aSpace = aHeaders.find(' ');
-		if (aSpace != std::string::npos)
-		{
-			try { aStatusCode = std::stoi(aHeaders.substr(aSpace + 1, 3)); }
-			catch (...) { aStatusCode = 0; }
-		}
-	}
-
-	// chunked 传输编码需要解码
-	bool aChunked = false;
-	{
-		std::string aLowerHeaders = aHeaders;
-		std::transform(aLowerHeaders.begin(), aLowerHeaders.end(), aLowerHeaders.begin(),
-			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		aChunked = aLowerHeaders.find("transfer-encoding: chunked") != std::string::npos;
-	}
-	if (aChunked)
-	{
-		std::string aDecoded;
-		size_t aPos = 0;
-		while (aPos < aBody.size())
-		{
-			size_t aLineEnd = aBody.find("\r\n", aPos);
-			if (aLineEnd == std::string::npos)
-				break;
-			size_t aChunkLen = 0;
-			try { aChunkLen = std::stoul(aBody.substr(aPos, aLineEnd - aPos), nullptr, 16); }
-			catch (...) { break; }
-			if (aChunkLen == 0)
-				break;
-			aPos = aLineEnd + 2;
-			if (aPos + aChunkLen > aBody.size())
-				break;
-			aDecoded.append(aBody, aPos, aChunkLen);
-			aPos += aChunkLen + 2;
-		}
-		aBody = aDecoded;
-	}
-
-	if (aStatusCode < 200 || aStatusCode >= 300)
-	{
-		theError = std::format("HTTP {}：{}", aStatusCode, aBody.substr(0, 300));
-		return false;
-	}
-
-	theResponse = aBody;
+	theResponse = std::move(aResult.mBody);
 	return true;
-#endif
 }
