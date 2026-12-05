@@ -7550,15 +7550,27 @@ void Board::DrawHealthBars(Graphics* g)
 	{
 		if (aPlant->mDead || aPlant->mPlantMaxHealth <= 0)
 			continue;
+		// 被蹦极僵尸抓走的植物由僵尸绘制，不在正常列表中，这里跳过
+		if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+			continue;
 		Rect aRect = aPlant->GetPlantRect();
-		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
+		// 花盆/莲叶等有视觉高度偏移，用它让血条贴近精灵顶部
+		float aOffsetY = PlantDrawHeightOffset(this, aPlant, aPlant->mSeedType, aPlant->mPlantCol, aPlant->mRow);
+		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY + static_cast<int>(aOffsetY) - 8,
 			static_cast<float>(aPlant->mPlantHealth) / static_cast<float>(aPlant->mPlantMaxHealth));
 	}
 
 	for (Zombie* aZombie : mZombies)
 	{
-		if (aZombie->mDead || aZombie->mBodyMaxHealth <= 0)
+		if (aZombie->mDead)
 			continue;
+		// 死亡动画中、尚未入场、UI 展示用的僵尸不画血条
+		if (aZombie->IsDeadOrDying() || !aZombie->IsOnBoard())
+			continue;
+		// Boss 血量已由顶部进度条显示，且其碰撞矩形不适用于普通血条
+		if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS)
+			continue;
+
 		Rect aRect = aZombie->GetZombieRect();
 		// 僵尸总血量 = 身体 + 头盔 + 护盾
 		int aTotalHealth = aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth;
