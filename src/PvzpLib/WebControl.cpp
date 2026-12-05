@@ -264,18 +264,14 @@ void WebControlServer::LoadConfig()
 		}
 	}
 	std::fclose(aFile);
-	// 记录读到的原始内容，避免启动后 PollCommands 第一次调用就重写一遍
-	mLastSavedConfig.clear();
+	// 用加载后的状态生成一份基准文本：如果文件本来就是规范化格式，
+	// PollCommands 首帧就不会重复写盘；文件缺键或格式不规范时会补写一次
+	mLastSavedConfig = BuildConfigText();
 	PvzpLogLn("Web control: config loaded from {}", mConfigPath);
 }
 
-void WebControlServer::SaveConfig()
+std::string WebControlServer::BuildConfigText()
 {
-	if (!mApp)
-		return;
-	if (mConfigPath.empty())
-		mConfigPath = GetAppDataPath("cheats.cfg");
-
 	std::string aOut;
 	aOut += "# PvZ-Portable 作弊器与 AI 配置（网页控制面板自动保存）\n";
 
@@ -309,6 +305,17 @@ void WebControlServer::SaveConfig()
 		aOut += std::format("aiEffort={}\n", mAiEffort);
 	}
 
+	return aOut;
+}
+
+void WebControlServer::SaveConfig()
+{
+	if (!mApp)
+		return;
+	if (mConfigPath.empty())
+		mConfigPath = GetAppDataPath("cheats.cfg");
+
+	std::string aOut = BuildConfigText();
 	// 内容没变就不重复写盘：PollCommands 每帧都会调用本函数
 	if (aOut == mLastSavedConfig)
 		return;

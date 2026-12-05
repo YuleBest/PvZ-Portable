@@ -63,6 +63,7 @@ public:
 	// cheats.cfg，避免每次启动重新设置
 	void				LoadConfig();
 	void				SaveConfig();
+	std::string			BuildConfigText();
 
 private:
 	void				ServerLoop();
