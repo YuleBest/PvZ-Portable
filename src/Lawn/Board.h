@@ -401,6 +401,8 @@ public:
 	void							ClearAllZombies();
 	bool							AddPlayerCoins(int theAmount);
 	bool							ClearGravesAndCraters();
+	bool							ClearFogNow();
+	void							ThanosSnap();
 	void							UpdateIce();
 	int					GetIceZPos(int theRow);
 	bool					CanAddBobSled();

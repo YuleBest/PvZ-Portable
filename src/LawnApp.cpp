@@ -159,6 +159,8 @@ LawnApp::LawnApp()
 	mShowHealthBars = false;
 	mShowShieldBars = false;
 	mHeadlessZeroHealth = false;	// 默认遵循原版：掉头后僵尸仍可继续行动
+	mSnapZombiesOnly = false;
+	mPeaAsCob = false;
 	mGameSpeed = 1;
 	mShowProjectileDamage = false;
 	mShowDamageText = false;

@@ -260,6 +260,8 @@ void WebControlServer::LoadConfig()
 		else if (aKey == "healthBars")		mApp->mShowHealthBars = aOn;
 		else if (aKey == "shieldBars")		mApp->mShowShieldBars = aOn;
 		else if (aKey == "headlessZero")		mApp->mHeadlessZeroHealth = aOn;
+		else if (aKey == "snapZombiesOnly")	mApp->mSnapZombiesOnly = aOn;
+		else if (aKey == "peaAsCob")		mApp->mPeaAsCob = aOn;
 		else if (aKey == "projDamage")		mApp->mShowProjectileDamage = aOn;
 		else if (aKey == "damageText")		mApp->mShowDamageText = aOn;
 		else if (aKey == "cooldown")		mApp->mShowCooldown = aOn;
@@ -322,6 +324,8 @@ std::string WebControlServer::BuildConfigText()
 	AddBool("healthBars", mApp->mShowHealthBars);
 	AddBool("shieldBars", mApp->mShowShieldBars);
 	AddBool("headlessZero", mApp->mHeadlessZeroHealth);
+	AddBool("snapZombiesOnly", mApp->mSnapZombiesOnly);
+	AddBool("peaAsCob", mApp->mPeaAsCob);
 	AddBool("projDamage", mApp->mShowProjectileDamage);
 	AddBool("damageText", mApp->mShowDamageText);
 	AddBool("cooldown", mApp->mShowCooldown);
@@ -835,6 +839,14 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingAddCoins.store(std::min(aValue, 999990));
 		if (FindIntParam(aQuery, "cleargraves", aValue) && aValue)
 			mPendingClearGraves.store(1);
+		if (FindIntParam(aQuery, "clearfog", aValue) && aValue)
+			mPendingClearFog.store(1);
+		if (FindIntParam(aQuery, "snap", aValue) && aValue)
+			mPendingSnap.store(1);
+		if (FindIntParam(aQuery, "snapzombies", aValue))
+			mPendingSnapZombiesOnly.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "peacob", aValue))
+			mPendingPeaAsCob.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "stats", aValue))
 			mPendingStats.store(aValue ? 1 : 0);
 
@@ -873,6 +885,8 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"healthBars\":" + std::string(mShowHealthBars.load() ? "true" : "false");
 	aJson += ",\"shieldBars\":" + std::string(mShowShieldBars.load() ? "true" : "false");
 	aJson += ",\"headlessZero\":" + std::string(mHeadlessZeroHealth.load() ? "true" : "false");
+	aJson += ",\"snapZombiesOnly\":" + std::string(mSnapZombiesOnly.load() ? "true" : "false");
+	aJson += ",\"peaAsCob\":" + std::string(mPeaAsCob.load() ? "true" : "false");
 	aJson += ",\"speed\":" + std::to_string(mGameSpeed.load());
 	aJson += ",\"projDamage\":" + std::string(mShowProjectileDamage.load() ? "true" : "false");
 	aJson += ",\"damageText\":" + std::string(mShowDamageText.load() ? "true" : "false");
@@ -1117,6 +1131,10 @@ kbd{
     <span class="switch"><input type="checkbox" id="shield"><span class="slider"></span></span></label>
   <label class="row"><span class="label">掉头即视为死亡</span>
     <span class="switch"><input type="checkbox" id="headless"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">响指只处决僵尸</span>
+    <span class="switch"><input type="checkbox" id="snapzombies"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">豌豆换成玉米加农炮子弹</span>
+    <span class="switch"><input type="checkbox" id="peacob"><span class="slider"></span></span></label>
   <label class="row"><span class="label">子弹伤害值</span>
     <span class="switch"><input type="checkbox" id="proj"><span class="slider"></span></span></label>
   <label class="row"><span class="label">伤害飘字</span>
@@ -1171,9 +1189,11 @@ kbd{
     <button class="btn" id="btnCoins" type="button">+$1000 金额</button>
     <button class="btn" id="btnClear" type="button">清场</button>
     <button class="btn" id="btnGraves" type="button">清墓碑</button>
+    <button class="btn" id="btnFog" type="button">一键除雾</button>
+    <button class="btn danger" id="btnSnap" type="button">灭霸响指</button>
     <button class="btn danger" id="btnWin" type="button">直接通关</button>
   </div>
-  <p class="hint">加金额一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
+  <p class="hint">加金额一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；一键除雾让雾永久散尽；灭霸响指让场上每个植物和僵尸各有 50% 概率被直接处决（僵尸不留尸体，表现同樱桃炸弹）；直接通关会立即结束本关。除加金额外都会弹窗确认。</p>
 </section>
 
 <section class="group">
@@ -1242,6 +1262,7 @@ const $ = id => document.getElementById(id);
 const SCENES = {0:'加载中',1:'主菜单',2:'关卡开场',3:'游戏中',4:'僵尸胜利',5:'结算',6:'制作人员',7:'挑战'};
 const TOGGLES = [
   ['auto','auto'], ['bars','bars'], ['shield','shield'], ['headless','headless'],
+  ['snapzombies','snapzombies'], ['peacob','peacob'],
   ['proj','proj'], ['dmgtext','dmgtext'],
   ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
   ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
@@ -1249,6 +1270,7 @@ const TOGGLES = [
 ];
 const STATE_KEYS = {
   bars:'healthBars', shield:'shieldBars', headless:'headlessZero',
+  snapzombies:'snapZombiesOnly', peacob:'peaAsCob',
   proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
   infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
   pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
@@ -1273,6 +1295,13 @@ $('btnClear').addEventListener('click', () => {
 $('btnGraves').addEventListener('click', () => {
   if (confirm('清除所有墓碑与弹坑？')) send('cleargraves=1');
 });
+$('btnFog').addEventListener('click', () => {
+  if (confirm('一键除雾：让迷雾永久散尽（本关不再回归）？')) send('clearfog=1');
+});
+$('btnSnap').addEventListener('click', () => {
+  if (confirm('灭霸响指：场上每个植物和僵尸各有 50% 概率被直接处决？')) send('snap=1');
+});
+
 $('btnWin').addEventListener('click', () => {
   if (confirm('直接通关：立即结束本关？')) send('win=1');
 });
@@ -1780,6 +1809,35 @@ void WebControlServer::PollCommands()
 		PvzpLogLn("Web: clear graves and craters request {}", aOk ? "applied" : "rejected");
 	}
 
+	int aClearFog = mPendingClearFog.exchange(-1);
+	if (aClearFog >= 0)
+	{
+		bool aOk = mApp && mApp->mBoard && mApp->mBoard->ClearFogNow();
+		PvzpLogLn("Web: clear fog request {}", aOk ? "applied" : "rejected");
+	}
+
+	int aSnap = mPendingSnap.exchange(-1);
+	if (aSnap >= 0)
+	{
+		if (mApp && mApp->mBoard)
+			mApp->mBoard->ThanosSnap();
+		PvzpLogLn("Web: thanos snap request");
+	}
+
+	int aSnapZombies = mPendingSnapZombiesOnly.exchange(-1);
+	if (aSnapZombies >= 0 && mApp)
+	{
+		mApp->mSnapZombiesOnly = (aSnapZombies != 0);
+		mSnapZombiesOnly.store(mApp->mSnapZombiesOnly);
+	}
+
+	int aPeaCob = mPendingPeaAsCob.exchange(-1);
+	if (aPeaCob >= 0 && mApp)
+	{
+		mApp->mPeaAsCob = (aPeaCob != 0);
+		mPeaAsCob.store(mApp->mPeaAsCob);
+	}
+
 	// 同步键盘改动的状态回网页
 	if (mApp)
 	{
@@ -1791,6 +1849,10 @@ void WebControlServer::PollCommands()
 			mShowShieldBars.store(mApp->mShowShieldBars);
 		if (mHeadlessZeroHealth.load() != mApp->mHeadlessZeroHealth)
 			mHeadlessZeroHealth.store(mApp->mHeadlessZeroHealth);
+		if (mSnapZombiesOnly.load() != mApp->mSnapZombiesOnly)
+			mSnapZombiesOnly.store(mApp->mSnapZombiesOnly);
+		if (mPeaAsCob.load() != mApp->mPeaAsCob)
+			mPeaAsCob.store(mApp->mPeaAsCob);
 		if (mGameSpeed.load() != mApp->mGameSpeed)
 			mGameSpeed.store(mApp->mGameSpeed);
 		if (mShowProjectileDamage.load() != mApp->mShowProjectileDamage)

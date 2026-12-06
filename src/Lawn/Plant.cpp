@@ -4505,7 +4505,10 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
 	case SeedType::SEED_SPLITPEA:
 	case SeedType::SEED_GATLINGPEA:
 	case SeedType::SEED_LEFTPEATER:
-		aProjectileType = ProjectileType::PROJECTILE_PEA;
+		// 趣味开关：豌豆类改用玉米加农炮的子弹（抛物线 + 300 伤害范围爆炸）
+		aProjectileType = mApp->mPeaAsCob
+			? ProjectileType::PROJECTILE_COBBIG
+			: ProjectileType::PROJECTILE_PEA;
 		break;
 	case SeedType::SEED_SNOWPEA:
 		aProjectileType = ProjectileType::PROJECTILE_SNOWPEA;
@@ -4768,6 +4771,27 @@ void Plant::Fire(Zombie* theTargetZombie, int theRow, PlantWeapon thePlantWeapon
 		aProjectile->mVelZ = -8.0f;
 		aProjectile->mCobTargetX = mTargetX - 40;
 		aProjectile->mCobTargetRow = mBoard->PixelToGridYKeepOnBoard(mTargetX, mTargetY);
+	}
+	else if (aProjectile->mProjectileType == ProjectileType::PROJECTILE_COBBIG)
+	{
+		// 趣味开关：豌豆类射出的玉米加农炮子弹。COBBIG 是抛物线运动，
+		// 必须补齐落点与竖直速度，否则会沿直线飞出屏幕不爆炸
+		aProjectile->mMotionType = ProjectileMotion::MOTION_LOBBED;
+		aProjectile->mAccZ = 0.0f;
+		aProjectile->mVelZ = -8.0f;
+		// 落点取目标僵尸当前位置；没有目标时落在本行最右侧格子上
+		if (theTargetZombie)
+		{
+			aProjectile->mCobTargetX = theTargetZombie->ZombieTargetLeadX(0.0f) - 40.0f;
+			Rect aZombieRect = theTargetZombie->GetZombieRect();
+			aProjectile->mCobTargetRow =
+				mBoard->PixelToGridYKeepOnBoard(static_cast<int>(aZombieRect.mX), aZombieRect.mY);
+		}
+		else
+		{
+			aProjectile->mCobTargetX = mBoard->GridToPixelX(8, mRow) + 40.0f;
+			aProjectile->mCobTargetRow = mRow;
+		}
 	}
 }
 

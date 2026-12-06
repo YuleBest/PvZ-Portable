@@ -25,6 +25,7 @@
 #include <format>
 #include <memory>
 #include <iterator>
+#include <vector>
 #include "ZenGarden.h"
 #include "BoardInclude.h"
 #include "LawnCommon.h"
@@ -5292,6 +5293,69 @@ void Board::ClearAllZombies()
 		return;
 
 	RemoveAllZombies();
+}
+
+bool Board::ClearFogNow()
+{
+	// 只在迷雾关且游戏进行中有意义
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return false;
+	if (!StageHasFog())
+		return false;
+
+	// 置 0 会让 UpdateGame() 里 mFogBlownCountDown > 0 的分支不再执行，
+	// 雾直接散尽且不会自己回来（与三叶草吹散后 40 秒回归不同）
+	mFogBlownCountDown = 0;
+	mFogOffset = 0.0f;
+	return true;
+}
+
+void Board::ThanosSnap()
+{
+	if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+		return;
+
+	// 僵尸用 DAMAGE_DOESNT_LEAVE_BODY 走 PlayDeathAnim → DieNoLoot()，
+	// 表现与樱桃炸弹/火爆辣椒一致：直接消失不留尸体
+	constexpr unsigned int kBurnFlags = static_cast<unsigned int>(DamageFlags::DAMAGE_DOESNT_LEAVE_BODY);
+
+	// 遍历时不能直接删除对象，先收集再执行
+	std::vector<Zombie*> aZombiesToKill;
+	for (Zombie* aZombie : mZombies)
+	{
+		if (aZombie->mDead || aZombie->IsDeadOrDying() || !aZombie->IsOnBoard())
+			continue;
+		// 僵王有独立血条与阶段，直接处决会破坏 Boss 流程
+		if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS)
+			continue;
+		// 每个对象独立掷一次骰子，50% 概率
+		if (Sexy::Rand(2) == 0)
+			aZombiesToKill.push_back(aZombie);
+	}
+	for (Zombie* aZombie : aZombiesToKill)
+	{
+		// TakeDamage 入口已过滤 IsDeadOrDying()，内部走 PlayDeathAnim →
+		// DieNoLoot()，表现与樱桃炸弹/火爆辣椒一致
+		aZombie->TakeDamage(999999, kBurnFlags);
+	}
+
+	// 植物：默认也参与响指，可通过开关只处决僵尸
+	if (!mApp->mSnapZombiesOnly)
+	{
+		std::vector<Plant*> aPlantsToKill;
+		for (Plant* aPlant : mPlants)
+		{
+			if (aPlant->mDead || aPlant->mSquished)
+				continue;
+			// 被蹦极抓走的植物不在正常列表里，跳过
+			if (aPlant->mOnBungeeState != PlantOnBungeeState::NOT_ON_BUNGEE)
+				continue;
+			if (Sexy::Rand(2) == 0)
+				aPlantsToKill.push_back(aPlant);
+		}
+		for (Plant* aPlant : aPlantsToKill)
+			aPlant->Die();
+	}
 }
 
 void Board::UpdateZombieSpawning()

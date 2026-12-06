@@ -94,6 +94,8 @@ private:
 	std::atomic<int>		mPendingHealthBars{-1};	// -1 无请求，0 关，1 开
 	std::atomic<int>		mPendingShieldBars{-1};
 	std::atomic<int>		mPendingHeadlessZero{-1};
+	std::atomic<int>		mPendingSnapZombiesOnly{-1};
+	std::atomic<int>		mPendingPeaAsCob{-1};
 	std::atomic<int>		mPendingProjDamage{-1};
 	std::atomic<int>		mPendingDamageText{-1};
 	std::atomic<int>		mPendingCooldown{-1};
@@ -112,6 +114,8 @@ private:
 	std::atomic<int>		mPendingClearZombies{-1};
 	std::atomic<int>		mPendingAddCoins{-1};
 	std::atomic<int>		mPendingClearGraves{-1};
+	std::atomic<int>		mPendingClearFog{-1};
+	std::atomic<int>		mPendingSnap{-1};
 	std::atomic<int>		mPendingStats{-1};
 
 	// 当前作弊状态（网页读取展示）
@@ -119,6 +123,8 @@ private:
 	std::atomic<bool>	mShowHealthBars{false};
 	std::atomic<bool>	mShowShieldBars{false};
 	std::atomic<bool>	mHeadlessZeroHealth{false};
+	std::atomic<bool>	mSnapZombiesOnly{false};
+	std::atomic<bool>	mPeaAsCob{false};
 	std::atomic<int>		mGameSpeed{1};
 	std::atomic<bool>	mShowProjectileDamage{false};
 	std::atomic<bool>	mShowDamageText{false};

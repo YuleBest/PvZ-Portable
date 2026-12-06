@@ -100,6 +100,8 @@ public:
 	bool							mShowHealthBars;		// 显示僵尸/植物血条
 	bool							mShowShieldBars;		// 血条上标出护盾/头盔分层线
 	bool							mHeadlessZeroHealth;	// 掉头即视为死亡：血量归零且不再渲染
+	bool							mSnapZombiesOnly;		// 灭霸响指只处决僵尸（不处决植物）
+	bool							mPeaAsCob;				// 豌豆射手的子弹替换为玉米加农炮子弹
 	int								mGameSpeed;				// 倍速，1-32
 	bool							mShowProjectileDamage;	// 显示飞行中子弹的伤害
 	bool							mShowDamageText;		// 子弹命中时飘出伤害数字
