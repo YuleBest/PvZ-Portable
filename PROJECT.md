@@ -132,7 +132,8 @@ WebDAV 同步 → 独立工作线程（mSyncThread）
 - 9 个目标：Linux static、Arch、macOS aarch64、iOS arm64、Android arm64-v8a、MSVC x86/x64、MSYS2 UCRT64、WASM
 - Release 正文 = tag 注解正文 + 提交列表（时间正序）+ compare 链接，由 `Build release notes` 步骤生成
 - 固定签名：release keystore 通过 4 个 GitHub secrets 注入，缺失时回退 debug 签名
-- 已知失败（不影响产物）：GitHub Pages 未启用、AUR 缺 secrets
+- 已知失败（不影响产物）：GitHub Pages 未启用时 `deploy-wasm-pages` 会失败
+- `Publish to AUR` job 已删除（缺 AUR secrets，永远失败）；`archlinux/PKGBUILD-AUR` 保留但不再被 CI 使用
 
 **Actions 用量警示**：本 fork 曾因用量过大被 GitHub 自动停用 workflow（页面横幅提示，API 无法恢复，只能网页点启用）。这是把日常构建收窄到 2 个平台的直接原因。
 

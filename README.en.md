@@ -262,12 +262,14 @@ Download the unsigned IPA from [Releases](https://github.com/YuleBest/PvZ-Portab
 
 ### Web (Browser / WebAssembly)
 
-Self-host the WASM build: download the WASM archive from [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) and serve it over HTTP (e.g. `python3 -m http.server`). Opening the `.html` via `file://` does not work due to browser security rules.
+**Play online:** open <https://yulebest.github.io/PvZ-Portable-Cheat/>.
 
-1. Load assets from a ZIP or a folder containing `main.pak` and `properties/`, then click **Start Game**.
-   - All assets are processed locally in the browser and never uploaded.
+1. The page only shows an upload screen. Load assets from a ZIP or a folder containing `main.pak` and `properties/`, then click **Start Game**.
+   - The web build **hosts no game assets** — everything is processed locally in your browser and never uploaded.
    - Saves live in browser IndexedDB and can be exported/imported as ZIP from the UI.
 2. The web build has no panel, AI or WebDAV (no POSIX sockets in the browser), but overlays and shortcuts work.
+
+To self-host instead: download the WASM archive from [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) and serve it over HTTP (e.g. `python3 -m http.server`). Opening the `.html` via `file://` does not work due to browser security rules.
 
 ---
 

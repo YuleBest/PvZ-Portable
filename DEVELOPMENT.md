@@ -176,10 +176,11 @@ Secrets 缺失时（fork 出去的仓库）自动回退 debug 签名——每次
 
 ### 已知失败
 
-以下两个 job 失败不影响产物：
+以下 job 失败不影响产物：
 
-- `Deploy WebAssembly to GitHub Pages`：仓库未启用 Pages
-- `Publish to AUR`：缺 AUR secrets
+- `Deploy WebAssembly to GitHub Pages`：仓库未启用 Pages 时会失败。Pages 已在 Settings → Pages 里把 Source 设为 **GitHub Actions**，启用后 WASM 版会发布到 `https://yulebest.github.io/PvZ-Portable-Cheat/`（网页版不含游戏素材，用户需自行上传）。
+
+`Publish to AUR` job 已删除（缺 AUR secrets，永远失败且无实际作用）。`archlinux/PKGBUILD-AUR` 文件仍保留，但不再被 CI 使用。
 
 ---
 

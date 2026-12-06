@@ -262,12 +262,14 @@ python3 scripts/make-compat-overrides.py "/path/to/main.pak"
 
 ### 网页（浏览器 / WebAssembly）
 
-自托管 WASM 构建：从 [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) 下载 WASM 压缩包并通过 HTTP 提供服务（例如 `python3 -m http.server`）。由于浏览器安全限制，直接用 `file://` 打开 `.html` 文件无法工作。
+**在线试玩：** 打开 <https://yulebest.github.io/PvZ-Portable-Cheat/>。
 
-1. 打开页面后，从 ZIP 压缩包或包含 `main.pak` 和 `properties/` 的文件夹加载游戏素材，点击 **Start Game**。
-   - 所有素材都在浏览器本地处理，绝不会上传到任何服务器。
+1. 页面只有上传界面，从 ZIP 压缩包或包含 `main.pak` 和 `properties/` 的文件夹加载游戏素材，点击 **Start Game**。
+   - 网页版**不托管任何游戏素材**，全部在你的浏览器本地处理，绝不会上传到任何服务器。
    - 存档存放在浏览器 IndexedDB 中，可用界面上的控件以 ZIP 压缩包形式导出或导入。
 2. 网页版没有网页面板、AI 推荐与 WebDAV 功能（浏览器环境无 POSIX socket），但作弊显示与快捷键可用。
+
+想自托管的话：从 [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) 下载 WASM 压缩包并通过 HTTP 提供服务（例如 `python3 -m http.server`）。由于浏览器安全限制，直接用 `file://` 打开 `.html` 文件无法工作。
 
 ---
 

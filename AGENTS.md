@@ -176,7 +176,8 @@ HTTP 线程**只读写 `std::atomic`**，不跨线程触碰游戏对象；所有
 
 - **Release 只在 tag 时触发**，push main 不会发版。
 - Release 正文由 `Build release notes` 步骤生成：tag 注解正文 + 提交列表（时间正序）+ compare 链接。不要改回 `generate_release_notes`（它只对关联 PR 的提交产出内容，本项目直接推 main，会退化成一行 `Full Changelog`）。
-- 已知失败不影响产物：`Deploy WebAssembly to GitHub Pages`（仓库未启用 Pages）、`Publish to AUR`（缺 AUR secrets）。
+- 已知失败不影响产物：`Deploy WebAssembly to GitHub Pages`（Pages 未启用时会失败，已启用则正常）。
+- `Publish to AUR` job 已删除（缺 AUR secrets，永远失败），`archlinux/PKGBUILD-AUR` 文件保留但不再被 CI 使用。
 - Actions 若被 GitHub 停用（页面横幅 "Workflows are not currently being run on this fork due to the scale of GitHub Actions usage"），**API 的 `actions/permissions` 仍是 `enabled: true`，`workflow_dispatch` 报 `HTTP 422`**——只能由用户在网页点启用，别浪费时间试 API。
 
 ---
