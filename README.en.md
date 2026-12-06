@@ -12,6 +12,12 @@ None of these features require a `-cheat` flag or a `PVZ_DEBUG` build — they w
 
 📦 **Prebuilt binaries:** Windows, Linux, macOS, Android and iOS packages are on the [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) page.
 
+> **Documentation**
+> - **Deeper project overview** → [PROJECT.md](PROJECT.md) (status, architecture, version history)
+> - **Building or contributing** → [DEVELOPMENT.md](DEVELOPMENT.md) (dependencies, build, CI, contributing)
+> - **AI coding assistants** → [AGENTS.md](AGENTS.md) (rules and pitfalls when editing this codebase)
+> - **简体中文** → [README.md](README.md)
+
 > **Important**
 > - **Game assets required:** This repository contains no assets owned by PopCap Games or Electronic Arts (graphics, audio, fonts). To run the game you must supply `main.pak` and the `properties/` folder from a legally purchased copy of *Plants vs. Zombies: Game of the Year Edition* ([Steam](https://store.steampowered.com/app/3590/Plants_vs_Zombies_GOTY_Edition/) / [EA](https://www.ea.com/games/plants-vs-zombies/plants-vs-zombies)).
 > - **Provenance:** The engine is the upstream clean-room reimplementation, hand-written from publicly available community research ([PvZ Wiki](https://wiki.pvz1.com/doku.php?id=home), [PvZ Tools](https://pvz.tools/memory/)), with no code derived from the original binary. This fork only adds features and does not change that.
@@ -129,46 +135,13 @@ Synced content is `userdata/` under the save directory (`user1.dat`, `users.dat`
 
 ## What This Fork Changes
 
-Everything is additive on top of [wszqkzqk/PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) — roughly 6,000 added lines, no engine rewrite.
+Everything is additive on top of [wszqkzqk/PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) — **no engine rewrite** (roughly 6,000 added lines). The per-file change list is in [PROJECT.md](PROJECT.md).
 
-### New modules (`src/PvzpLib/`)
+What matters to you as a user:
 
-| File | Purpose |
-| :--- | :--- |
-| `WebControl.h` / `WebControl.cpp` | Panel core: POSIX HTTP server, embedded HTML/CSS/JS, global state and command queue, `cheats.cfg` I/O |
-| `AiClient.h` / `AiClient.cpp` | AI recommendation: recursive-descent JSON parser, prompt builder, worker thread |
-| `HttpClient.h` / `HttpClient.cpp` | Generic HTTP/HTTPS client (any method, chunked decoding, certificate verification, per-platform CA loading) |
-| `WebDav.h` / `WebDav.cpp` | WebDAV sync: PROPFIND / MKCOL / PUT / GET / DELETE, timestamp decisions, HTTP date parsing |
-| `Lineup.h` / `Lineup.cpp` | Level lineup data: static plant/zombie tables, availability rules, JSON output |
-
-### Modified engine files
-
-| File | Change |
-| :--- | :--- |
-| `src/LawnApp.cpp` / `.h` | Cheat toggle fields, `-web` / `-noweb` / `-listen` / `-webport` args, panel lifecycle, seed-type queries |
-| `src/Lawn/Board.cpp` / `.h` | Health bars, projectile damage, damage pop-ups, cooldowns, plant countdowns, wave prediction, unit names, zombie speed, stats panel, lineup endpoint; `WinLevelNow` / `ClearAllZombies` / `ClearGravesAndCraters` / `AddPlayerCoins`; damage and sun accounting |
-| `src/Lawn/Zombie.cpp` | Records actual damage from the four-pool HP delta in `TakeDamage()` |
-| `src/Lawn/Projectile.cpp` | Draws damage above projectiles in flight |
-| `src/Lawn/SeedPacket.cpp` | Draws remaining cooldown on seed packets |
-| `src/Lawn/Plant.cpp` | God mode: refills HP each frame |
-| `src/Lawn/Coin.cpp` | Auto-collect sun (on spawn) and coins |
-| `src/SexyAppFramework/SexyAppBase.cpp` | Registers `-listen` / `-webport` as value-taking args |
-
-### Build, platform and docs
-
-| File | Change |
-| :--- | :--- |
-| `CMakeLists.txt` | Finds and links OpenSSL (needed for TLS) |
-| `vcpkg.json` | Adds `openssl` |
-| `.github/workflows/ci.yml` | Builds static OpenSSL on all 9 targets, ccache; regular pushes and manual runs build Android + Linux only, the full matrix runs on release tags |
-| `android/app/src/main/AndroidManifest.xml` | Adds `INTERNET` permission (without it `socket()` fails outright) |
-| `README.md` / `README.en.md` | Chinese as the primary document, English as the parallel version |
-
-### Compatibility
-
-- **Save format unchanged.** `.v4` and `users.dat` / `user1.dat` read/write logic is untouched; all new toggles live in `LawnApp` and take no part in raw-byte sync, so old and new saves both load fine.
-- **Gameplay unchanged.** Apart from the cheats and overlays above, rules, AI, level data and upstream build options (e.g. `DO_FIX_BUGS`) work exactly as upstream.
-- **Easy to rebase.** Changes are concentrated in `PvzpLib/`, `Board`, `LawnApp` and the build config, and do not intrude on upstream gameplay code.
+- **Save format unchanged.** `.v4` mid-level saves and `users.dat` / `user1.dat` read/write logic is identical to upstream, so old and new saves both load fine and you can copy them between this fork and upstream builds.
+- **Gameplay unchanged.** Apart from the cheats and overlays, rules, AI and level data are the same as upstream — leave the cheats off and it plays like the original.
+- **Can be synced with upstream.** The changes live in separate modules and do not intrude on upstream gameplay code, so upstream updates can be merged in.
 
 ---
 
@@ -176,10 +149,8 @@ Everything is additive on top of [wszqkzqk/PvZ-Portable](https://github.com/wszq
 
 1. **Credentials are stored in plaintext.** The AI API key and WebDAV password are written to `cheats.cfg` (plain `key=value`) in the save directory, and are uploaded to WebDAV if "also sync cheat config" is enabled. On shared machines use `-noweb`, or leave the credentials empty.
 2. **The panel binds to `127.0.0.1` by default.** With `-listen 0.0.0.0`, any device on the same network can reach the panel and operate your game.
-3. **Threading.** The HTTP thread only reads and writes `std::atomic` values and never touches game objects; all state changes run on the main thread. AI and WebDAV each have their own worker thread.
-4. **Android upgrades can lose data.** Saves live in `Android/data/io.github.wszqkzqk.pvzportable/files/`, which is deleted when the app is uninstalled. If the APK signature changes (e.g. a different keystore), the system refuses to update in place and you must uninstall first — back up with WebDAV before doing that.
-5. **Board members and save compatibility (developers).** The legacy raw-byte sync span in `SaveGame` is `[&mPaused, end of Board]`. Adding members **after** `mPaused` changes that span and breaks old saves; adding **before** it is safe. New cheat toggles all live in `LawnApp`.
-6. **Platform limits.** Windows and WebAssembly have no panel, AI or WebDAV (no POSIX sockets), but overlays and shortcuts work.
+3. **Android upgrades can lose data.** Saves live in `Android/data/io.github.wszqkzqk.pvzportable/files/`, which is deleted when the app is uninstalled. If the APK signature changes (e.g. a different keystore), the system refuses to update in place and you must uninstall first — back up with WebDAV before doing that.
+4. **Platform limits.** Windows and WebAssembly have no panel, AI or WebDAV (no POSIX sockets), but overlays and shortcuts work.
 
 ---
 
@@ -297,167 +268,6 @@ Self-host the WASM build: download the WASM archive from [Releases](https://gith
    - All assets are processed locally in the browser and never uploaded.
    - Saves live in browser IndexedDB and can be exported/imported as ZIP from the UI.
 2. The web build has no panel, AI or WebDAV (no POSIX sockets in the browser), but overlays and shortcuts work.
-
----
-
-## Save Data and Conversion Tools
-
-The game uses two kinds of save files under `userdata/`:
-
-1. **Global user data (`users.dat`, `user1.dat`, …)**
-   - Stores profiles, adventure progress, coins, Zen Garden plants and store purchases.
-   - Serialized with explicit fields and directly compatible with the original PC GOTY edition on every platform.
-
-2. **Mid-level saves (`game1_0.v4`, …)**
-   - Created when you choose "Save and Quit" during a level.
-   - **`.v4` (default, portable):** serializes game objects field by field with type-length-value tags. Files can be copied freely between Windows, Linux, macOS, Android, iOS, Web and Switch, across 32/64-bit and different CPU architectures.
-   - **`.dat` (legacy):** the original format dumps raw C++ structs and breaks across architectures. The game still loads legacy `.dat` as a fallback and migrates it to `.v4`.
-
-### Inspecting and editing `.v4` saves
-
-`scripts/pvzp-v4-converter.py` converts a mid-level save to and from readable YAML:
-
-```bash
-# Basic level stats (waves, sun, plant/zombie counts, …)
-python3 scripts/pvzp-v4-converter.py info ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4
-
-# Export the binary .v4 to YAML for inspection or editing
-python3 scripts/pvzp-v4-converter.py export ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4 level.yaml
-
-# Import the edited YAML back into a .v4 (back up the original first!)
-cp ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4 ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4.bak
-python3 scripts/pvzp-v4-converter.py import level.yaml ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4
-```
-
----
-
-## Command-Line Arguments
-
-Both `-flag <value>` and `-flag=<value>` forms are accepted.
-
-### Path overrides
-
-- `-resdir <path>`: directory containing read-only assets (`main.pak` and `properties/`).
-- `-savedir <path>`: override the writable data directory (saves, cache, settings, screenshots).
-
-### Web control panel
-
-The panel is on by default; these override that:
-
-- `-web`: explicitly enable (same as default, kept for old scripts).
-- `-noweb`: disable the panel.
-- `-listen <address>`: bind address, default `127.0.0.1`; use `0.0.0.0` for LAN access.
-- `-webport <port>`: override the default port `8730`.
-
-### Recording and replay
-
-Demo files (`.dmo`) record deterministic input and RNG state for debugging and regression tests. Auto-named recordings are written to the current working directory:
-
-- `-record [<path>]`: record this session as `pvzp-YYYYMMDD-HHMMSS[-N].dmo`, or to the given `<path>`.
-- `-recnum <N>`: record a new session and keep only the newest `N` auto-named `pvzp-*.dmo` files (custom-named files are untouched).
-- `-play [<path>]`: play the newest `pvzp-*.dmo`, or the given `<path>`.
-- `-playnum <N>`: play the `N`-th newest auto-named recording (`1` = newest).
-
----
-
-## Building from Source
-
-### Dependencies
-
-- **Build system:** `CMake` (>= 3.12), `Ninja`
-- **Compiler:** a C++20-capable compiler and standard library (`GCC`, `Clang` or `MSVC`)
-- **Libraries:** `SDL3` (>= 3.2.12), `SDL3_mixer`, `libopenmpt`, `libpng`, `libjpeg-turbo`, `zlib`
-- **TLS:** `OpenSSL` (added by this fork; required for AI and WebDAV over HTTPS, found via `find_package(OpenSSL REQUIRED)`)
-- **Graphics:** `OpenGL ES 2.0` or `OpenGL 2.1+` headers/driver
-
-Per-platform installs:
-
-- **Arch Linux:**
-  ```bash
-  sudo pacman -S --needed base-devel cmake libjpeg-turbo libopenmpt libpng ninja openssl sdl3 sdl3_mixer
-  ```
-- **Debian / Ubuntu:**
-  ```bash
-  sudo apt install cmake ninja-build libjpeg-dev libopenmpt-dev libpng-dev libssl-dev libsdl3-dev libsdl3-mixer-dev
-  ```
-- **Windows (MSYS2 UCRT64):**
-  ```bash
-  pacman -S --needed base-devel mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libopenmpt mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-mixer
-  ```
-- **macOS (Homebrew):**
-  ```bash
-  brew install cmake dylibbundler jpeg-turbo libopenmpt libpng ninja openssl@3 sdl3 sdl3_mixer
-  ```
-
-> **Static linking note:** to link OpenSSL statically (Android has no system OpenSSL), build it with `no-shared` and link `libssl.a` / `libcrypto.a`. A static OpenSSL hard-codes its `openssldir` to the build path, so the runtime must load system CAs explicitly — `HttpClient.cpp` in this fork does that by reading each platform's CA store file by file.
-
-### Build
-
-```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-```
-
-For native builds you can enable CPU-specific instructions:
-
-```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-march=native" -DCMAKE_CXX_FLAGS="-march=native"
-```
-
-### CMake options
-
-Pass `-D<option>=ON/OFF` at configure time:
-
-| Option | Default | Description |
-| :--- | :--- | :--- |
-| `PVZ_DEBUG` | `OFF` (`ON` in Debug) | Enables the original debug cheat keys, debug overlay and diagnostics. |
-| `DO_FIX_BUGS` | `OFF` | Applies optional community fixes for gameplay quirks in 1.2.0.1073.[^1] |
-| `LOW_MEMORY` | `OFF` | Reduces memory by disabling resource precaching (for memory-constrained targets). |
-| `CONSOLE` | `OFF` (`ON` in Debug) | Attaches a stdout/stderr console on Windows. |
-| `BUILD_STATIC` | `OFF` | Statically links dependencies on Windows (MinGW) and glibc Linux. For MSVC use vcpkg `-static` triplets instead. |
-
-[^1]: `DO_FIX_BUGS` currently includes:
-    - Fix bungee zombies dropping sun/items repeatedly in I, Zombie.
-    - Make hypnotized Gargantuars smash enemy zombies instead of plants, smash vases in Scary Potter, and throw hypnotized imps (with scale, HP and direction fixes).
-    - Make hypnotized Pea/Repeater head zombies shoot forward at enemy zombies instead of backward.
-    - Make hypnotized Jalapeno and Squash zombies target and damage enemy zombies instead of plants (including Squash tracking coordinate fixes).
-    - Let hypnotized Jalapeno zombies properly clear the boss's ice/fire balls and ladders.
-    - Sync Backup Dancer and Dancer zombie animations (fixes the "maid" displacement glitch).
-    - Fix the visual glitch when Ladder zombies restore their arm.
-
-> **Note:** the cheat features in this fork do **not** require `PVZ_DEBUG`. That option only affects the original debug keys and diagnostics.
-
----
-
-## Contributing
-
-Issues and PRs are welcome. For cheat-related reports, please include the platform and version string (shown in the panel or in the `-web` log).
-
-### Developer notes
-
-- **`.v4` save compatibility:**
-  - Assign a new TLV ID for every new serialized field; never reuse an existing one.
-  - Provide sane defaults when loading old `.v4` saves missing new fields.
-  - Never dump layout-dependent C++ structs; serialize fields explicitly with fixed-width types.
-
-- **Board members and save compatibility:**
-  - The legacy raw-byte sync span in `SaveGame` is `[&mPaused, end of Board]`. Adding members **after** `mPaused` changes the span and breaks old saves.
-  - Adding members **before** `mPaused` is safe (v4 saves use an explicit field table).
-  - New cheat toggles live in `LawnApp` and take no part in raw-byte sync.
-
-- **Lineup JSON cache key:**
-  - The lineup is cached in `WebControl::PublishState()` to avoid rebuilding every frame. The key must cover every input that changes the lineup: level, `mGameMode`, whether the level intro is showing, seed slot count, and the bitmap of store-bought plants. Missing any of them makes the panel serve stale data.
-
-- **CA certificates:**
-  - Android's `cacerts` directory uses BoringSSL subject hashes, which OpenSSL's `<hash>.<n>` lookup does not recognize — and the directory mode returns success without actually loading anything. Load the files one by one.
-
-<details>
-<summary>SexyAppFramework conventions</summary>
-
-From the original SexyAppFramework documentation:
-
-> This framework differs from many other APIs in that some class properties are not wrapped in accessor methods and can be read or written through public member data. Your app window title, for example, is set before window creation by assigning to `std::string mTitle` on the app object. We believe this reduces the amount of code needed to implement a class in many cases. Another notable point is the variable prefix notation: `m` for class members, `the` for method/function parameters and `a` for local variables.
-</details>
 
 ---
 

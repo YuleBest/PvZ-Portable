@@ -12,6 +12,12 @@
 
 📦 **预编译包：** Windows、Linux、macOS、Android、iOS 的二进制见 [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) 页面。
 
+> **文档导航**
+> - **想深入了解本项目** → [PROJECT.md](PROJECT.md)（项目状况、架构、版本演进）
+> - **想自己编译或参与开发** → [DEVELOPMENT.md](DEVELOPMENT.md)（依赖、构建、CI、贡献）
+> - **AI 编码助手** → [AGENTS.md](AGENTS.md)（改代码的注意事项与红线）
+> - **English** → [README.en.md](README.en.md)
+
 > **重要提示**
 > - **需要游戏素材：** 本仓库不含 PopCap Games 或 Electronic Arts 拥有版权的任何素材（图形、音频、字体）。要运行游戏，你必须提供合法购买的《植物大战僵尸：年度版》中的 `main.pak` 和 `properties/` 文件夹（[Steam](https://store.steampowered.com/app/3590/Plants_vs_Zombies_GOTY_Edition/) / [EA](https://www.ea.com/games/plants-vs-zombies/plants-vs-zombies)）。
 > - **代码来源：** 游戏引擎部分来自上游 PvZ-Portable 的净室实现，基于公开的社区研究资料（[植物大战僵尸吧](https://tieba.baidu.com/f?ie=utf-8&kw=%E6%A4%8D%E7%89%A9%E5%A4%A7%E6%88%98%E5%83%B5%E5%B0%B8)、[PvZ Wiki](https://wiki.pvz1.com/doku.php?id=home)、[PvZ Tools](https://pvz.tools/memory/)）手工重写，不含来自原始二进制的逆向代码。本分支只在此基础上增加功能，没有修改引擎的净室性质。
@@ -129,46 +135,13 @@
 
 ## 本分支相对上游改了什么
 
-所有改动都是在 [wszqkzqk/PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) 之上增量完成的，没有重写或替换引擎代码。统计约 6000 行新增。
+所有改动都是在 [wszqkzqk/PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) 之上增量完成的，**没有重写或替换引擎代码**（约 6000 行新增）。逐文件的改动清单见 [PROJECT.md](PROJECT.md)。
 
-### 新增模块（`src/PvzpLib/`）
+对使用者而言，兼容性结论是：
 
-| 文件 | 作用 |
-| :--- | :--- |
-| `WebControl.h` / `WebControl.cpp` | 网页面板核心：POSIX HTTP 服务端、内嵌 HTML/CSS/JS、全局面板状态与命令队列、`cheats.cfg` 读写 |
-| `AiClient.h` / `AiClient.cpp` | AI 推荐：递归下降 JSON 解析器、提示词构造、独立工作线程 |
-| `HttpClient.h` / `HttpClient.cpp` | 通用 HTTP/HTTPS 客户端（支持任意方法、chunked 解码、证书校验、各平台 CA 加载） |
-| `WebDav.h` / `WebDav.cpp` | WebDAV 同步：PROPFIND / MKCOL / PUT / GET / DELETE、时间戳决策、HTTP 日期解析 |
-| `Lineup.h` / `Lineup.cpp` | 本局阵容数据：植物与僵尸的静态属性表、可用性判定、JSON 输出 |
-
-### 修改的引擎文件
-
-| 文件 | 改动 |
-| :--- | :--- |
-| `src/LawnApp.cpp` / `.h` | 新增作弊开关成员、`-web` / `-noweb` / `-listen` / `-webport` 参数、面板生命周期、`HasSeedType` 相关查询 |
-| `src/Lawn/Board.cpp` / `.h` | 血条与数值、子弹伤害、伤害飘字、种植冷却、植物倒计时、出怪预测、单位名称、僵尸移速、统计面板、阵容接口；`WinLevelNow` / `ClearAllZombies` / `ClearGravesAndCraters` / `AddPlayerCoins` 等动作；伤害与阳光记账 |
-| `src/Lawn/Zombie.cpp` | `TakeDamage()` 入口按四池血量差记录实际伤害 |
-| `src/Lawn/Projectile.cpp` | 飞行子弹上方绘制伤害值 |
-| `src/Lawn/SeedPacket.cpp` | 种子卡片上绘制剩余冷却 |
-| `src/Lawn/Plant.cpp` | 无敌：每帧回满血量 |
-| `src/Lawn/Coin.cpp` | 自动捡阳光（出现即收）、自动捡金币 |
-| `src/SexyAppFramework/SexyAppBase.cpp` | 让 `-listen` / `-webport` 识别为带值参数 |
-
-### 构建、平台与文档
-
-| 文件 | 改动 |
-| :--- | :--- |
-| `CMakeLists.txt` | 引入并静态链接 OpenSSL（TLS 需要） |
-| `vcpkg.json` | 增加 `openssl` 依赖 |
-| `.github/workflows/ci.yml` | 源码构建静态 OpenSSL（9 个平台）、ccache；平时 push 与手动构建只跑 Android + Linux，打 tag 发版时才跑全平台 |
-| `android/app/src/main/AndroidManifest.xml` | 增加 `INTERNET` 权限（没有它 `socket()` 直接失败） |
-| `README.md` / `README.en.md` | 中文版作为主文档，英文版为对照；上游只有单语文档 |
-
-### 兼容性说明
-
-- **存档格式未改动。** `.v4` 与 `users.dat` / `user1.dat` 的读写逻辑保持原样，新的作弊开关全部放在 `LawnApp`，不参与原始字节同步，因此新旧存档都能正常读取。
-- **玩法逻辑未改动。** 除上述作弊与显示功能外，游戏规则、AI、关卡数据与上游一致；`DO_FIX_BUGS` 等上游编译选项仍然可用。
-- **可以随时合回上游。** 改动集中在 `PvzpLib/`、`Board`、`LawnApp` 与构建配置，不侵入上游的核心玩法代码。
+- **存档格式未改动。** 你的 `.v4` 关卡存档与 `users.dat` / `user1.dat` 读写逻辑和上游完全一致，新旧存档都能正常读取，也可以和上游版本互相拷贝。
+- **玩法逻辑未改动。** 除作弊与显示功能外，游戏规则、AI、关卡数据都与上游一致，不开作弊器就是原版体验。
+- **可以和上游同步。** 改动集中在独立的模块里，不侵入上游的核心玩法代码，上游更新后可以合并进来。
 
 ---
 
@@ -176,10 +149,8 @@
 
 1. **凭据以明文保存。** AI 的 API Key 与 WebDAV 密码会写进存档目录下的 `cheats.cfg`（key=value 纯文本）。勾选「同时同步作弊器配置」时，它们还会被上传到你的 WebDAV。共用设备上建议用 `-noweb` 关闭面板，或不要填写凭据。
 2. **面板默认只监听 `127.0.0.1`。** 用 `-listen 0.0.0.0` 开放局域网后，同网段的任何设备都能访问面板并操作你的游戏。
-3. **线程安全设计。** HTTP 线程只读写 `std::atomic` 变量，不跨线程触碰游戏对象；所有游戏状态变更都在主线程执行。AI 与 WebDAV 各有独立工作线程。
-4. **安卓升级会丢数据的情况。** `Android/data/io.github.wszqkzqk.pvzportable/files/` 里的存档随应用卸载一起删除。若 APK 的签名发生变化（例如换了密钥），系统会拒绝覆盖安装，只能卸载重装——请先用 WebDAV 同步备份。
-5. **Board 成员与存档兼容（开发者）。** `SaveGame` 的 legacy 原始字节同步区间是 `[&mPaused, Board 末尾]`。在 `mPaused` **之后**添加成员会改变区间大小，导致老存档读取失败；在 `mPaused` **之前**添加是安全的。新增的作弊开关统一放在 `LawnApp`。
-6. **平台限制。** Windows 与 WebAssembly 没有网页面板、AI 推荐和 WebDAV（缺少 POSIX socket），但作弊显示与快捷键功能正常。
+3. **安卓升级会丢数据的情况。** `Android/data/io.github.wszqkzqk.pvzportable/files/` 里的存档随应用卸载一起删除。若 APK 的签名发生变化（例如换了密钥），系统会拒绝覆盖安装，只能卸载重装——请先用 WebDAV 同步备份。
+4. **平台限制。** Windows 与 WebAssembly 没有网页面板、AI 推荐和 WebDAV（缺少 POSIX socket），但作弊显示与快捷键功能正常。
 
 ---
 
@@ -297,169 +268,6 @@ python3 scripts/make-compat-overrides.py "/path/to/main.pak"
    - 所有素材都在浏览器本地处理，绝不会上传到任何服务器。
    - 存档存放在浏览器 IndexedDB 中，可用界面上的控件以 ZIP 压缩包形式导出或导入。
 2. 网页版没有网页面板、AI 推荐与 WebDAV 功能（浏览器环境无 POSIX socket），但作弊显示与快捷键可用。
-
----
-
-## 存档数据与转换工具
-
-游戏在 `userdata/` 内使用两类存档文件：
-
-1. **全局用户数据（`users.dat`、`user1.dat` 等）**
-   - 存储玩家档案、冒险进度、金币、禅境花园植物和商店购买记录。
-   - 使用显式字段序列化，在所有平台上都与原版 PC 年度版直接兼容。
-
-2. **关卡中途存档（`game1_0.v4` 等）**
-   - 在关卡中选择「保存并退出」时创建。
-   - **`.v4`（默认，可移植）：** 使用类型-长度-值（TLV）标签逐字段序列化游戏对象，可在 Windows、Linux、macOS、Android、iOS、Web 和 Switch 之间自由复制，跨 32/64 位和不同 CPU 架构均可。
-   - **`.dat`（旧版）：** 原版格式直接把原始 C++ 结构体转储到磁盘，跨架构会损坏。本程序仍会作为回退加载旧版 `.dat`，并自动迁移到 `.v4`。
-
-### 查看与编辑 `.v4` 存档
-
-仓库包含 `scripts/pvzp-v4-converter.py`，用于查看关卡中途存档或在它与可读的 YAML 之间转换：
-
-```bash
-# 查看基本关卡统计（波次、阳光、植物/僵尸数量等）
-python3 scripts/pvzp-v4-converter.py info ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4
-
-# 把二进制 .v4 存档导出为 YAML 以便查看或编辑
-python3 scripts/pvzp-v4-converter.py export ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4 level.yaml
-
-# 把修改后的 YAML 重新导入为 .v4 存档（请先备份原文件！）
-cp ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4 ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4.bak
-python3 scripts/pvzp-v4-converter.py import level.yaml ~/.local/share/io.github.wszqkzqk/PvZPortable/userdata/game1_13.v4
-```
-
----
-
-## 命令行参数
-
-`-flag <value>` 和 `-flag=<value>` 两种语法都支持。
-
-### 路径覆盖
-
-- `-resdir <路径>`：设置只读游戏素材（`main.pak` 和 `properties/`）所在目录。
-- `-savedir <路径>`：覆盖可写数据（存档、缓存、设置、截图）所用目录。
-
-### 网页控制面板
-
-面板默认开启，以下参数用于覆盖默认行为：
-
-- `-web`：显式开启（与默认行为相同，保留用于兼容旧脚本）。
-- `-noweb`：关闭网页面板。
-- `-listen <地址>`：绑定地址，默认 `127.0.0.1`；设为 `0.0.0.0` 可让局域网设备访问。
-- `-webport <端口>`：覆盖默认端口 `8730`。
-
-### 录制与回放游玩过程
-
-演示文件（`.dmo`）记录确定性的输入和随机数状态，用于调试和回归测试。自动命名的录制文件会写到当前工作目录：
-
-- `-record [<路径>]`：把本次游玩录制为 `pvzp-YYYYMMDD-HHMMSS[-N].dmo`，或录制到指定的 `<路径>`。
-- `-recnum <N>`：录制新的一次游玩，并只保留最近 `N` 个自动命名的 `pvzp-*.dmo` 文件（自定义命名的文件不受影响）。
-- `-play [<路径>]`：回放最近的 `pvzp-*.dmo` 文件，或指定的 `<路径>`。
-- `-playnum <N>`：回放第 `N` 个最近的自动命名 `pvzp-*.dmo` 录制（`1` 表示最新）。
-
----
-
-## 从源码构建
-
-### 依赖
-
-- **构建系统：** `CMake`（>= 3.12）、`Ninja`
-- **编译器：** 支持 C++20 的编译器和标准库（`GCC`、`Clang` 或 `MSVC`）
-- **库：** `SDL3`（>= 3.2.12）、`SDL3_mixer`、`libopenmpt`、`libpng`、`libjpeg-turbo`、`zlib`
-- **TLS：** `OpenSSL`（本分支新增，AI 与 WebDAV 的 HTTPS 需要；CMake 用 `find_package(OpenSSL REQUIRED)` 查找）
-- **图形 API：** `OpenGL ES 2.0` 或 `OpenGL 2.1+` 头文件/驱动
-
-按平台安装依赖：
-
-- **Arch Linux：**
-  ```bash
-  sudo pacman -S --needed base-devel cmake libjpeg-turbo libopenmpt libpng ninja openssl sdl3 sdl3_mixer
-  ```
-- **Debian / Ubuntu：**
-  ```bash
-  sudo apt install cmake ninja-build libjpeg-dev libopenmpt-dev libpng-dev libssl-dev libsdl3-dev libsdl3-mixer-dev
-  ```
-- **Windows (MSYS2 UCRT64)：**
-  ```bash
-  pacman -S --needed base-devel mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libopenmpt mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-mixer
-  ```
-- **macOS (Homebrew)：**
-  ```bash
-  brew install cmake dylibbundler jpeg-turbo libopenmpt libpng ninja openssl@3 sdl3 sdl3_mixer
-  ```
-
-> **静态链接提示：** 若要把 OpenSSL 静态链接进产物（安卓等平台没有系统 OpenSSL），需要用 `no-shared` 编译 OpenSSL，并显式链接 `libssl.a` / `libcrypto.a`。静态 OpenSSL 的 `openssldir` 会固定在构建路径，运行时需要显式加载系统 CA——本分支的 `HttpClient.cpp` 已处理这一点（逐个读取各平台 CA 目录）。
-
-### 编译
-
-在仓库根目录配置并构建：
-
-```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-```
-
-对于本地原生构建，也可以通过编译器参数启用 CPU 特定指令集：
-
-```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-march=native" -DCMAKE_CXX_FLAGS="-march=native"
-```
-
-### CMake 配置选项
-
-在 `cmake -B build` 步骤中传入 `-D<选项>=ON/OFF` 来自定义构建：
-
-| 选项 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `PVZ_DEBUG` | `OFF`（`Debug` 构建中为 `ON`） | 启用游戏内调试作弊键、调试浮层和诊断功能。 |
-| `DO_FIX_BUGS` | `OFF` | 应用可选的社区修复，修正原版 1.2.0.1073 的玩法怪癖与缺陷。[^1] |
-| `LOW_MEMORY` | `OFF` | 通过关闭资源预缓存降低内存占用（面向内存受限的主机）。 |
-| `CONSOLE` | `OFF`（`Debug` 构建中为 `ON`） | 在 Windows 上附加 stdout/stderr 控制台窗口。 |
-| `BUILD_STATIC` | `OFF` | 在 Windows（MinGW）和基于 glibc 的 Linux 上静态链接依赖。对于 MSVC，请改用 vcpkg 的 `-static` 三元组。 |
-
-[^1]: `DO_FIX_BUGS` 目前包含以下调整：
-    - 修复《我是僵尸》模式中蹦极僵尸重复掉落阳光/物品的问题。
-    - 让被魅惑的巨人僵尸砸敌方僵尸而非植物、在《恐怖 Potter》模式中砸花瓶，并投掷被魅惑的小鬼（修正缩放、血量和方向）。
-    - 让被魅惑的豌豆/机枪头僵尸向前射击敌方僵尸而非向后。
-    - 让被魅惑的火爆辣椒和窝瓜僵尸瞄准并伤害敌方僵尸而非植物（含窝瓜追踪的坐标修正）。
-    - 允许被魅惑的火爆辣椒僵尸正确清除僵王的冰/火球和梯子。
-    - 同步伴舞僵尸与舞者僵尸的动画（修复「女仆」位移故障）。
-    - 修复梯子僵尸恢复手臂时的视觉故障。
-
-> **注意：** 本分支的作弊器功能**不需要** `PVZ_DEBUG`。`PVZ_DEBUG` 只影响上游原有的调试键和诊断功能。
-
----
-
-## 贡献
-
-欢迎提交 issue 与 PR。作弊器相关的问题请注明使用的平台与版本号（面板右下角或 `-web` 日志里能看到）。
-
-### 开发者注意事项
-
-- **格式 v4 存档兼容：**
-  - 引入新的序列化字段时，务必分配新的 TLV ID；绝不要复用已有 ID。
-  - 加载缺少新字段的旧 `.v4` 存档时，提供合理的默认值。
-  - 绝不要为布局相关的类型转储原始 C++ 结构体；使用定宽基础类型显式序列化字段。
-
-- **Board 成员与存档兼容：**
-  - `SaveGame` 的 legacy 原始字节同步区间是 `[&mPaused, Board 末尾]`。在 `mPaused` **之后**添加成员会改变该区间大小，导致老存档读取失败。
-  - 在 `mPaused` **之前**添加成员是安全的（v4 存档用显式字段表，不同步新字段）。
-  - 新增的作弊器开关统一放在 `LawnApp`，不参与任何原始字节同步。
-
-- **阵容 JSON 的缓存 key：**
-  - 阵容数据在 `WebControl::PublishState()` 里按 key 缓存，避免每帧重建。key 必须覆盖所有会改变阵容的输入：关卡号、`mGameMode`、是否关卡介绍、种子槽位数、商店购买植物的位图。遗漏其中任何一项都会导致「数值变了但网页还是旧数据」。
-
-- **CA 证书：**
-  - 安卓的 `cacerts` 目录用 BoringSSL 的 subject hash 命名，OpenSSL 的 `<hash>.<n>` 目录查找认不出来，而且目录模式返回成功并不代表加载到了证书。必须逐个文件加载。
-
-<details>
-<summary>SexyAppFramework 编码约定（点击展开）</summary>
-
-来自原始 SexyAppFramework 文档：
-
-> 该框架与许多其他 API 不同之处在于，某些类属性并没有包装在访问器方法中，而是可以直接通过公有成员数据访问。例如，你的应用窗口标题是在创建窗口前通过给应用对象中的 `std::string mTitle` 赋值来设置的。我们认为在许多情况下这减少了实现一个类所需的代码量。另一个值得注意的是变量使用的前缀记法：`m` 表示类成员，`the` 表示传给方法或函数的参数，`a` 表示局部变量。
-</details>
 
 ---
 
