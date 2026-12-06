@@ -7562,6 +7562,7 @@ void Board::DrawUITop(Graphics* g)
 	DrawProjectileDamage(g);
 	DrawDamageTexts(g);
 	DrawPlantCountdowns(g);
+	DrawFieldCountdowns(g);
 	DrawWavePrediction(g);
 	DrawUnitNames(g);
 	DrawStatsPanel(g);
@@ -7678,7 +7679,11 @@ void Board::DrawHealthBars(Graphics* g)
 		int aTotalMaxHealth = aZombie->mBodyMaxHealth + aZombie->mHelmMaxHealth + aZombie->mShieldMaxHealth;
 		if (aTotalMaxHealth <= 0)
 			continue;
-		DrawOneBar(aRect.mX + aRect.mWidth / 2, aRect.mY - 8,
+		// 血条顶边 -8，数值文字基线再往上 13。第 0 行僵尸的碰撞矩形顶部很低
+		// （气球、巨人等更明显），不夹紧的话血条和数字会整块落到屏幕外
+		int aBarX = aRect.mX + aRect.mWidth / 2;
+		int aBarY = std::max(aRect.mY - 8, 24);
+		DrawOneBar(aBarX, aBarY,
 			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth),
 			aTotalHealth, aTotalMaxHealth);
 	}
@@ -7739,6 +7744,9 @@ void Board::DrawPlantCountdowns(Graphics* g)
 		// mStateCountdown / mLaunchCounter 是多植物共用的字段，必须同时判断类型与状态
 		int aTicks = -1;
 		Color aColor(255, 255, 255);
+		// 阳光菇小状态同时有成长与产阳光两个计时，第二个存这里
+		int aTicks2 = -1;
+		Color aColor2(255, 255, 255);
 		PlantState aState = aPlant->mState;
 
 		switch (aType)
@@ -7810,12 +7818,15 @@ void Board::DrawPlantCountdowns(Graphics* g)
 			break;
 
 		case SeedType::SEED_SUNSHROOM:
-			// 阳光菇有两个并行计时：mStateCountdown 是成长（120 秒），
-			// mLaunchCounter 是产阳光。小状态优先显示成长倒计时
+			// 阳光菇有两个并行计时：小状态下 mStateCountdown 是成长（120 秒），
+			// mLaunchCounter 是产阳光。UpdateSunShroom() 里两者同时递减，
+			// 所以都要显示，用 aTicks2 存第二个
 			if (aState == PlantState::STATE_SUNSHROOM_SMALL)
 			{
 				aTicks = aPlant->mStateCountdown;
 				aColor = Color(150, 255, 200);
+				aTicks2 = aPlant->mLaunchCounter;
+				aColor2 = Color(255, 235, 120);
 			}
 			else if (aState == PlantState::STATE_SUNSHROOM_GROWING)
 			{
@@ -7851,6 +7862,14 @@ void Board::DrawPlantCountdowns(Graphics* g)
 		int aY = aRect.mY + static_cast<int>(aOffsetY) - 34;
 		PvzpDrawOutlinedString(g, PvzpFormatTicks(aTicks), aX, aY,
 			Sexy::FONT_PICO129, aColor);
+		// 第二个计时（阳光菇的产阳光）并排画在右侧
+		if (aTicks2 >= 0)
+		{
+			std::string aText = PvzpFormatTicks(aTicks2);
+			int aHalf = (Sexy::FONT_PICO129->StringWidth(PvzpFormatTicks(aTicks)) + 6) / 2;
+			int aX2 = aX + aHalf + Sexy::FONT_PICO129->StringWidth(aText) / 2 + 4;
+			PvzpDrawOutlinedString(g, aText, aX2, aY, Sexy::FONT_PICO129, aColor2);
+		}
 	}
 }
 
@@ -8085,6 +8104,44 @@ bool Board::AddPlayerCoins(int theAmount)
 	mApp->mPlayerInfo->AddCoins(theAmount / 10);	// 内部 clamp 到 0..99999
 	ShowCoinBank();								// 刷新关卡内金币栏显示
 	return true;
+}
+
+void Board::DrawFieldCountdowns(Graphics* g)
+{
+	if (!mApp->mShowPlantCountdown || !Sexy::FONT_PICO129)
+		return;
+
+	// ---- 弹坑：mGridItemCounter 递减到 0 时消失（毁灭菇留下 18000 tick = 180 秒）----
+	for (GridItem* aGridItem : mGridItems)
+	{
+		if (aGridItem->mDead || aGridItem->mGridItemType != GridItemType::GRIDITEM_CRATER)
+			continue;
+		// 计数器只在 SCENE_PLAYING 下递减，暂停在开场时读数无意义
+		if (mApp->mGameScene != GameScenes::SCENE_PLAYING)
+			continue;
+		if (aGridItem->mGridItemCounter <= 0)
+			continue;
+
+		int aX = GridToPixelX(aGridItem->mGridX, aGridItem->mGridY) + 40;
+		int aY = GridToPixelY(aGridItem->mGridX, aGridItem->mGridY) + 40;
+		PvzpDrawOutlinedString(g, PvzpFormatTicks(aGridItem->mGridItemCounter), aX, aY,
+			Sexy::FONT_PICO129, Color(200, 180, 160));
+	}
+
+	// ---- 迷雾：三叶草吹散后 mFogBlownCountDown 从 4000 递减到 0，雾随之回归 ----
+	// >= 2000 时雾已散尽，2000 → 0 是雾重新涌回的动画段，整个区间都是「距雾回来」
+	if (StageHasFog() && mApp->mGameScene == GameScenes::SCENE_PLAYING &&
+		mFogBlownCountDown > 0)
+	{
+		// 雾从右侧覆盖，提示也放在右侧边缘内侧，避免压住草坪
+		int aX = 700;
+		int aY = 120;
+		Color aColor = mFogBlownCountDown >= 2000
+			? Color(150, 220, 255)	// 雾还没回来：冷色
+			: Color(255, 160, 100);	// 雾正在涌回：暖色
+		PvzpDrawOutlinedString(g, "雾 " + PvzpFormatTicks(mFogBlownCountDown), aX, aY,
+			Sexy::FONT_PICO129, aColor);
+	}
 }
 
 void Board::DrawWavePrediction(Graphics* g)

@@ -381,6 +381,7 @@ public:
 	void							DrawHealthBars(Graphics* g);
 	void							DrawProjectileDamage(Graphics* g);
 	void							DrawPlantCountdowns(Graphics* g);
+	void							DrawFieldCountdowns(Graphics* g);
 	void							DrawWavePrediction(Graphics* g);
 	void							DrawUnitNames(Graphics* g);
 	void							DrawDamageTexts(Graphics* g);
