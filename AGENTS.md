@@ -175,6 +175,19 @@ HTTP 线程**只读写 `std::atomic`**，不跨线程触碰游戏对象；所有
 
 ---
 
+## 修改内存状态后要同步磁盘
+
+游戏在内存里持有 `mPlayerInfo`（玩家进度）与 `mBoard` 状态，退出时 `LawnApp::WriteCurrentUserConfig()` 会把内存写回磁盘。
+
+**任何从外部改写磁盘存档的操作（WebDAV 下载、手动替换文件）之后，都必须同步内存**，否则退出时旧内存状态会覆盖新文件。
+
+现在 WebDAV 下载后会调 `PlayerInfo::LoadDetails()` 重新读盘。注意：
+
+- 只在确实下载了 `user1.dat` 时才调——`LoadDetails()` 读不到文件会 `Reset()` 清空进度
+- 不要调 `ProfileMgr::Load()`——它会重建 profile map，使 `mPlayerInfo` 悬空
+
+---
+
 ## 僵尸血量的四个池
 
 `Zombie` 的血量不是一个数，而是四个独立字段，血条按合计显示：
@@ -322,3 +335,5 @@ git merge upstream/main
 | `<Missing KEY>` 显示在界面上 | 翻译串没单独包 `[KEY]`，或该键在素材里不存在 |
 | 文案里的字显示成空白/方块 | `Pico129.txt` 字形表里没这个字 |
 | 卸载重装后存档没了 | 安卓存档在 `Android/data/...`，随卸载删除；升级前先 WebDAV 备份 |
+| 下载存档后重启进度还是旧的 | 内存里的 `mPlayerInfo` 没重新读盘，退出时被写回磁盘覆盖。下载后要调 `PlayerInfo::LoadDetails()` |
+| 豌豆射出的玉米不爆炸、只打到最右侧 | 参数补齐的分支放在了 `Fire()` 末尾的 `else if`，被前面按 `mSeedType` 分派的分支先命中。要在 `AddProjectile` 之后立刻拦截并 `return` |

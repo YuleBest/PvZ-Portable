@@ -1,37 +1,38 @@
-# PvZ-Portable-Cheat
-
 <div align="center">
-  <img src="icon-readme.png" alt="PvZ-Portable-Cheat" width="450">
+  <img src="icon-readme.png" alt="PvZ-Portable-Cheat" width="300">
 </div>
 
-**English** | [简体中文](README.md)
+<h1 align="center">PvZ-Portable-Cheat</h1>
 
-**PvZ-Portable-Cheat** is a cheat-enhanced fork of [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable), the community C++20 rewrite of *Plants vs. Zombies: Game of the Year Edition*. On top of the complete cross-platform game it adds a ready-to-use **cheat toolkit, overlays, AI lineup recommendation and save sync**.
+<div align="center">
+  <b>PvZ-Portable-Cheat</b> is a cheat-enhanced fork of <a href="https://github.com/wszqkzqk/PvZ-Portable" target="_blank">PvZ-Portable</a>. On top of the original project it adds a ready-to-use cheat toolkit, overlays, AI lineup recommendation and save sync.
+</div>
 
-None of these features require a `-cheat` flag or a `PVZ_DEBUG` build — they work in the normal release builds.
+<div align="center">
+  English · <a href="README.md">简体中文</a> | <a href="PROJECT.md">About the project</a> · <a href="DEVELOPMENT.md">Contribute</a>
+</div>
 
-📦 **Prebuilt binaries:** Windows, Linux, macOS, Android and iOS packages are on the [Releases](https://github.com/YuleBest/PvZ-Portable-Cheat/releases) page.
+<div align="center">
+  <a href="#important">Important</a> · <a href="#cheat-features">Cheat features</a> · <a href="#installation">Installation</a> · <a href="#license-and-credits">License and credits</a>
+</div>
 
-> **Documentation**
-> - **Deeper project overview** → [PROJECT.md](PROJECT.md) (status, architecture, version history)
-> - **Building or contributing** → [DEVELOPMENT.md](DEVELOPMENT.md) (dependencies, build, CI, contributing)
-> - **AI coding assistants** → [AGENTS.md](AGENTS.md) (rules and pitfalls when editing this codebase)
-> - **简体中文** → [README.md](README.md)
+---
 
-> **Important**
-> - **Game assets required:** This repository contains no assets owned by PopCap Games or Electronic Arts (graphics, audio, fonts). To run the game you must supply `main.pak` and the `properties/` folder from a legally purchased copy of *Plants vs. Zombies: Game of the Year Edition* ([Steam](https://store.steampowered.com/app/3590/Plants_vs_Zombies_GOTY_Edition/) / [EA](https://www.ea.com/games/plants-vs-zombies/plants-vs-zombies)).
-> - **Provenance:** The engine is the upstream clean-room reimplementation, hand-written from publicly available community research ([PvZ Wiki](https://wiki.pvz1.com/doku.php?id=home), [PvZ Tools](https://pvz.tools/memory/)), with no code derived from the original binary. This fork only adds features and does not change that.
-> - **Non-commercial, educational:** This project exists for education, focused on portability, engine modernization and multi-architecture compatibility. It is not affiliated with, endorsed by, or supported by PopCap Games or Electronic Arts.
+## Important
+
+- **Game assets required:** This repository contains no assets owned by PopCap Games or Electronic Arts (graphics, audio, fonts). To run the game you must supply `main.pak` and the `properties/` folder from a legally purchased copy of *Plants vs. Zombies: Game of the Year Edition* ([Steam](https://store.steampowered.com/app/3590/Plants_vs_Zombies_GOTY_Edition/) / [EA](https://www.ea.com/games/plants-vs-zombies/plants-vs-zombies)).
+- **Provenance:** The engine is the upstream clean-room reimplementation, hand-written from publicly available community research ([PvZ Wiki](https://wiki.pvz1.com/doku.php?id=home), [PvZ Tools](https://pvz.tools/memory/)), with no code derived from the original binary. This fork only adds features and does not change that.
+- **Non-commercial, educational:** This project exists for education, focused on portability, engine modernization and multi-architecture compatibility. It is not affiliated with, endorsed by, or supported by PopCap Games or Electronic Arts.
 
 ---
 
 ## Cheat Features
 
-Everything can be controlled two ways: the **web panel** (recommended, most complete) and **keyboard shortcuts** (F1–F12). Both work at the same time and stay in sync.
+There are two ways to control everything: the **web panel** (recommended) and **keyboard shortcuts** (F1–F12):
 
 ### Web Control Panel
 
-**The panel is enabled by default.** Start the game and open `http://127.0.0.1:8730` in a browser. It is on by default so that platforms which cannot pass launch arguments — Android in particular — can still use it.
+**The panel is enabled by default.** Start the game and open `http://127.0.0.1:8730` in a browser.
 
 ```bash
 ./pvz-portable                      # default: listen on 127.0.0.1:8730
@@ -47,10 +48,10 @@ The panel has six groups, plus AI recommendation and save sync:
 | **This level** | Level info, available plants (sun cost / theoretical DPS), zombie lineup (count / HP / speed) |
 | **Overlays** | Health bars with numbers, mark shield & helmet, headless = dead, projectile damage, damage pop-ups, plant countdowns, crater & fog countdowns, wave prediction, unit names, zombie speed, DPS / total damage / sun efficiency |
 | **Resources & planting** | Auto-collect sun, auto-collect coins, infinite sun, free planting, no planting cooldown, cooldown display |
-| **Combat** | Plant god mode, pause spawning, game speed (1–32x) |
-| **Immediate actions** | +1000 coins, clear zombies, clear graves, win level now |
+| **Combat** | Plant god mode, pause spawning, game speed (1–32x), snap zombies only, peas fire cob cannon shells |
+| **Immediate actions** | +$1000 money, clear zombies, clear graves, clear fog, Thanos snap, win level now |
 | **AI lineup** | Fill in an OpenAI-compatible API and let the model recommend plants for this level |
-| **Save sync** | Bidirectional WebDAV sync |
+| **Save upload & download** | One-way WebDAV upload / download |
 
 The panel also shows live state: sun, level, wave, zombie count, plant count, coins, current scene.
 
@@ -81,6 +82,8 @@ Settings (toggles, speed, AI and WebDAV credentials) are saved to `cheats.cfg` i
 - **Mark shield & helmet** (toggle, off by default): zombie HP actually lives in four pools (body / helmet / shield / flying), and by default only the total is shown. With this on, the right part of the bar is split off in cyan for the shield, with a white divider line, and the numbers read side by side as `270/270 +370` so the remaining shield is obvious.
 - **Headless = dead** (toggle, off by default): in the original game a zombie loses its head when body HP drops below 1/3, but it does **not necessarily die right away** — earlier in a level the headless zombie keeps walking with its remaining HP, and the bar drains from 1/3 down to 0 before it finally falls. With this on, losing the head immediately plays the death animation and the bar is no longer drawn.
 - **Damage pop-ups:** these show damage **actually dealt** (total HP before minus after), not the nominal projectile damage, so shield and helmet absorption are included.
+- **Snap zombies only** (toggle, off by default): the Thanos snap hits plants and zombies by default; with this on, only zombies are executed.
+- **Peas fire cob cannon shells** (toggle, off by default): Peashooter, Repeater, Threepeater, Split Pea, Gatling Pea and Leftpeater fire the Cob Cannon's cob instead (lobbed arc, 300 damage area blast), aimed at the current target zombie.
 - **Plant countdowns:** `mStateCountdown` is shared between several plants, so the display branches on plant type and state rather than reading the field alone.
 - **Crater countdown:** craters left by Doom-shroom disappear after 180 seconds; the countdown is drawn on the crater's tile.
 - **Fog countdown:** after Blover blows the fog away it returns in 40 seconds. The countdown sits just inside the fog area on the right, blue while the fog is still gone and orange while it is rolling back in.
@@ -94,6 +97,8 @@ Settings (toggles, speed, AI and WebDAV credentials) are saved to `cheats.cfg` i
 - **Infinite sun:** Slot Machine and Zombiquarium use sun as score, so refilling it would instantly trigger the reward — it is auto-disabled there and the panel says so. Side effect: it triggers the SunnyDays achievement and writes 9990 into the save.
 - **Clear zombies:** uses `RemoveAllZombies()` and works on bosses, bungees and bobsleds. Clearing the final wave counts as a win.
 - **Clear graves:** removes all gravestones and craters. Side effect: fewer zombies spawn from graves (easier); Whack-a-Zombie, Grave Danger and nighttime survival regenerate graves, so the clearing is not permanent.
+- **Clear fog:** on fog levels the fog is removed **permanently**. Unlike Blover — which blows it away for 40 seconds — the fog does not come back for the rest of the level. Fog levels only.
+- **Thanos snap:** every plant and zombie on the board has an **independent** 50% chance of being executed outright. Zombies leave no corpse, same as Cherry Bomb and Jalapeno. The boss is never executed (it has its own phase flow), and plants carried off by Bungee Zombies are not affected.
 - **Win level now:** rejected in Zen Garden, Tree of Wisdom and survival endless, which have no completion state.
 - **Plant god mode:** refills HP in `Plant::Update()` every frame, covering chewing, projectiles, crushing and explosions.
 - **Mushroom availability:** on daytime levels (including pool and roof) mushrooms fall asleep when planted, so they are **excluded from the available-plant list until Coffee Bean is unlocked**; with Coffee Bean unlocked they are listed normally. Night levels always include them.
@@ -116,24 +121,22 @@ Fill in an **OpenAI-compatible** endpoint, key and model in the web panel, then 
 
 **Limits:** not available on Windows or WebAssembly (no POSIX sockets; the panel itself is unavailable there). On Android the system CA stores are loaded correctly, so `https://` endpoints work.
 
-### Save Sync (WebDAV)
+### Save Upload & Download (WebDAV)
 
-Fill in the WebDAV URL, user and password, then click "Sync".
+Fill in the WebDAV URL, user and password, then transfer saves one way with the two buttons:
 
-Rules:
+| Button | Behaviour |
+| :--- | :--- |
+| **Upload to cloud** | Pushes all local saves to the remote, **overwriting** same-named remote files |
+| **Download from cloud** | Pulls all remote saves to the local side, **overwriting** same-named local files |
 
-- **Local is newer** → upload
-- **Remote is newer** → download
-- **Exists on one side only** → transfer
-- Timestamps within 2 seconds are treated as equal and skipped (HTTP time has second precision)
-
-Synced content is `userdata/` under the save directory (`user1.dat`, `users.dat`, `game1_0.v4`, …); enabling "also sync cheat config" includes `cheats.cfg`. The remote directory is created if missing (default `PvZPortable`). The panel shows a local save summary (level, coins, completions) and a per-file result list after syncing.
+Transferred content is `userdata/` under the save directory (`user1.dat`, `users.dat`, `game1_0.v4`, …); enabling "include cheat config" also carries `cheats.cfg`. The remote directory is created if missing (default `PvZPortable`). The panel shows a local save summary (level, money, completions) and a per-file result list afterwards.
 
 **Notes:**
 
-- Sync is refused **while a level is in progress**, to avoid clashing with the game's own save writes. Return to the main menu first.
-- Sync overwrites whole files and does not merge. If both devices changed the same save, the newer timestamp wins.
-- The first sync uploads all local files — make sure the remote directory is the right one.
+- Transfers **overwrite whole files** — no merging, and timestamps are not consulted. "Upload" means local wins, "Download" means remote wins, so decide which side has the progress you want first.
+- Refused **while a level is in progress**, to avoid clashing with the game's own save writes. Return to the main menu first.
+- Downloading replaces local progress; make sure the remote copy is the newer one before you click.
 
 ---
 
@@ -175,6 +178,23 @@ What matters to you as a user:
 ---
 
 ## Installation
+
+### Guide
+
+- [Let an Agent install it](#let-an-agent-install-it)
+- [Game assets and version compatibility](#game-assets-and-version-compatibility)
+- [Desktop (Linux, Windows, macOS, BSD, …)](#desktop)
+- [Android](#Android)
+- [iOS / iPadOS](#iOS / iPadOS)
+- [Web (Browser / WebAssembly)](#web-browser--webassembly)
+
+### Let an Agent install it
+
+Copy this prompt to your Agent:
+
+```
+Install https://github.com/YuleBest/PvZ-Portable-Cheat for me, and tell me what to do once it's installed.
+```
 
 ### Game assets and version compatibility
 
@@ -220,7 +240,7 @@ The script writes `pvz-portable.xml` into the `properties/` directory next to `m
 | **Crazy Dave plant prices show 1/10 of the real value** | In 1.2.0.1073, `[CRAZY_DAVE_1700]` appends a literal `0` after `{SELL_PRICE}` (`${SELL_PRICE}0`) because the engine passes `price / 10`. That trailing `0` was removed in 1.2.0.1096. |
 </details>
 
-### Desktop (Linux, Windows, macOS, BSD, …)
+### Desktop
 
 Place `main.pak` and the `properties/` folder next to the `pvz-portable` executable. Read-only assets are resolved relative to the executable directory, so you can launch from any working directory.
 
