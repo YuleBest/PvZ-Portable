@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="icon-readme.png" alt="PvZ-Portable-Cheat" width="300">
+  <img src="icon-readme.png?v=202612062137" alt="PvZ-Portable-Cheat" width="300">
 </div>
 
 <h1 align="center">PvZ-Portable-Cheat</h1>

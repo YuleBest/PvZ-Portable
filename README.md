@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="icon-readme.png" alt="PvZ-Portable-Cheat" width="300">
+  <img src="icon-readme.png?v=202612062137" alt="PvZ-Portable-Cheat" width="300">
 </div>
 
 <h1 align="center">PvZ-Portable-Cheat</h1>
@@ -13,7 +13,7 @@
 </div>
 
 <div align="center">
-  <a href="重要提示">重要提示</a> · <a href="#作弊器功能">作弊器功能</a> · <a href="#安装与使用">安装与使用</a> · <a href="#许可证与致谢">许可证与致谢</a>
+  <a href="#重要提示">重要提示</a> · <a href="#作弊器功能">作弊器功能</a> · <a href="#安装与使用">安装与使用</a> · <a href="#许可证与致谢">许可证与致谢</a>
 </div>
 
 ---
