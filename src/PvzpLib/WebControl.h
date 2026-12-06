@@ -92,6 +92,8 @@ private:
 	std::atomic<int>		mPendingSpeed{-1};		// -1 表示无请求
 	std::atomic<int>		mPendingAutoSun{-1};		// -1 无请求，0 关，1 开
 	std::atomic<int>		mPendingHealthBars{-1};	// -1 无请求，0 关，1 开
+	std::atomic<int>		mPendingShieldBars{-1};
+	std::atomic<int>		mPendingHeadlessZero{-1};
 	std::atomic<int>		mPendingProjDamage{-1};
 	std::atomic<int>		mPendingDamageText{-1};
 	std::atomic<int>		mPendingCooldown{-1};
@@ -115,6 +117,8 @@ private:
 	// 当前作弊状态（网页读取展示）
 	std::atomic<bool>	mAutoCollectSun{false};
 	std::atomic<bool>	mShowHealthBars{false};
+	std::atomic<bool>	mShowShieldBars{false};
+	std::atomic<bool>	mHeadlessZeroHealth{false};
 	std::atomic<int>		mGameSpeed{1};
 	std::atomic<bool>	mShowProjectileDamage{false};
 	std::atomic<bool>	mShowDamageText{false};

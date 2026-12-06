@@ -7608,8 +7608,11 @@ void Board::DrawHealthBars(Graphics* g)
 	const int aBarWidth = 46;
 	const int aBarHeight = 5;
 
-	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色；上方显示「当前/最大」数值
-	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction, int theHealth, int theMaxHealth)
+	// 血条：黑色底框 + 绿/黄/红填充，按血量比例着色；上方显示「当前/最大」数值。
+	// theShield 是护盾（铁门/报纸/梯子）与头盔的当前值，theShieldMax 是它们的初始值；
+	// 传 0 表示无护盾，此时行为与原来一致
+	auto DrawOneBar = [&](int theCenterX, int theTopY, float theFraction, int theHealth, int theMaxHealth,
+		int theShield = 0, int theShieldMax = 0)
 	{
 		float aClamped = std::clamp(theFraction, 0.0f, 1.0f);
 		int aLeft = theCenterX - aBarWidth / 2;
@@ -7621,6 +7624,28 @@ void Board::DrawHealthBars(Graphics* g)
 		int aGreen = aClamped > 0.5f ? 255 : static_cast<int>(aClamped * 2.0f * 255.0f);
 		g->SetColor(Color(aRed, aGreen, 0));
 		g->FillRect(aLeft, theTopY, static_cast<int>(aBarWidth * aClamped), aBarHeight);
+
+		// 护盾/头盔分层线：血条按「护盾 + 本体」合计填充，这里在两者交界处画一条竖线，
+		// 并给护盾段单独着色，让剩余护盾一眼可辨
+		if (mApp->mShowShieldBars && theShieldMax > 0)
+		{
+			int aShieldWidth = std::clamp(
+				static_cast<int>(aBarWidth * static_cast<float>(theShieldMax) / (theShieldMax + theMaxHealth)),
+				0, aBarWidth);
+			int aShieldLeft = aLeft + aBarWidth - aShieldWidth;
+			if (theShield > 0)
+			{
+				int aShieldFill = std::clamp(
+					static_cast<int>(aShieldWidth * static_cast<float>(theShield) / theShieldMax),
+					0, aShieldWidth);
+				// 护盾段用青蓝色，与本体绿/黄/红区分
+				g->SetColor(Color(90, 200, 255));
+				g->FillRect(aShieldLeft, theTopY, aShieldFill, aBarHeight);
+			}
+			// 交界线画到血条外 1 像素，护盾打光后也看得出原本的范围
+			g->SetColor(Color(255, 255, 255, 230));
+			g->FillRect(aShieldLeft - 1, theTopY - 1, 1, aBarHeight + 2);
+		}
 
 		// 数值文字：先画黑色描边再画白字，保证在任何背景上都清晰
 		if (Sexy::FONT_PICO129)
@@ -7644,6 +7669,28 @@ void Board::DrawHealthBars(Graphics* g)
 			}
 			PvzpDrawString(g, aText, aTextX, aTextY, Sexy::FONT_PICO129,
 				Color(255, 255, 255), DrawStringJustification::DS_ALIGN_CENTER);
+
+			// 护盾数值并排显示在本体数值右侧，青蓝色与血条上的护盾段对应
+			if (mApp->mShowShieldBars && theShieldMax > 0 && theShield > 0)
+			{
+				std::string aShieldText = std::format("+{}", theShield);
+				int aBodyWidth = Sexy::FONT_PICO129->StringWidth(aText);
+				int aShieldTextWidth = Sexy::FONT_PICO129->StringWidth(aShieldText);
+				int aShieldTextX = aTextX + aBodyWidth / 2 + aShieldTextWidth / 2 + 5;
+				for (int aDx = -1; aDx <= 1; aDx++)
+				{
+					for (int aDy = -1; aDy <= 1; aDy++)
+					{
+						if (aDx == 0 && aDy == 0)
+							continue;
+						PvzpDrawString(g, aShieldText, aShieldTextX + aDx, aTextY + aDy,
+							Sexy::FONT_PICO129, Color(0, 0, 0, 220),
+							DrawStringJustification::DS_ALIGN_CENTER);
+					}
+				}
+				PvzpDrawString(g, aShieldText, aShieldTextX, aTextY, Sexy::FONT_PICO129,
+					Color(90, 200, 255), DrawStringJustification::DS_ALIGN_CENTER);
+			}
 		}
 	};
 
@@ -7673,19 +7720,27 @@ void Board::DrawHealthBars(Graphics* g)
 		if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS)
 			continue;
 
+		// 掉头即视为死亡（可选）：原版里僵尸头掉后仍能继续走完剩余血量，
+		// 开启后掉头当刻血量归零且不再画血条
+		if (mApp->mHeadlessZeroHealth && aZombie->CanLoseBodyParts() && !aZombie->mHasHead)
+			continue;
+
 		Rect aRect = aZombie->GetZombieRect();
 		// 僵尸总血量 = 身体 + 头盔 + 护盾
 		int aTotalHealth = aZombie->mBodyHealth + aZombie->mHelmHealth + aZombie->mShieldHealth;
 		int aTotalMaxHealth = aZombie->mBodyMaxHealth + aZombie->mHelmMaxHealth + aZombie->mShieldMaxHealth;
 		if (aTotalMaxHealth <= 0)
 			continue;
+		// 护盾段单独统计（头盔 + 护盾），在血条右侧以青蓝色显示
+		int aShieldHealth = aZombie->mHelmHealth + aZombie->mShieldHealth;
+		int aShieldMaxHealth = aZombie->mHelmMaxHealth + aZombie->mShieldMaxHealth;
 		// 血条顶边 -8，数值文字基线再往上 13。第 0 行僵尸的碰撞矩形顶部很低
 		// （气球、巨人等更明显），不夹紧的话血条和数字会整块落到屏幕外
 		int aBarX = aRect.mX + aRect.mWidth / 2;
 		int aBarY = std::max(aRect.mY - 8, 24);
 		DrawOneBar(aBarX, aBarY,
 			static_cast<float>(aTotalHealth) / static_cast<float>(aTotalMaxHealth),
-			aTotalHealth, aTotalMaxHealth);
+			aTotalHealth, aTotalMaxHealth, aShieldHealth, aShieldMaxHealth);
 	}
 }
 

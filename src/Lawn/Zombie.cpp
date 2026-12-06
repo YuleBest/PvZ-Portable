@@ -3922,7 +3922,9 @@ void Zombie::UpdateDamageStates(unsigned int theDamageFlags)
 		DropLoot();
 		StopZombieSound();
 
-		if (mBoard->HasLevelAwardDropped())
+		// 可选：掉头即视为死亡。原版里僵尸掉头后仍能带着剩余血量继续走，
+		// 开启后直接播死亡动画，与「奖励已掉落」时表现一致
+		if (mBoard->HasLevelAwardDropped() || mApp->mHeadlessZeroHealth)
 		{
 			PlayDeathAnim(theDamageFlags);
 		}

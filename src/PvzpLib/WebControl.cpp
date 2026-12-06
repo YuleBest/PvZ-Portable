@@ -258,6 +258,8 @@ void WebControlServer::LoadConfig()
 		// 开关
 		if (aKey == "autoSun")				mApp->mAutoCollectSun = aOn;
 		else if (aKey == "healthBars")		mApp->mShowHealthBars = aOn;
+		else if (aKey == "shieldBars")		mApp->mShowShieldBars = aOn;
+		else if (aKey == "headlessZero")		mApp->mHeadlessZeroHealth = aOn;
 		else if (aKey == "projDamage")		mApp->mShowProjectileDamage = aOn;
 		else if (aKey == "damageText")		mApp->mShowDamageText = aOn;
 		else if (aKey == "cooldown")		mApp->mShowCooldown = aOn;
@@ -318,6 +320,8 @@ std::string WebControlServer::BuildConfigText()
 	};
 	AddBool("autoSun", mApp->mAutoCollectSun);
 	AddBool("healthBars", mApp->mShowHealthBars);
+	AddBool("shieldBars", mApp->mShowShieldBars);
+	AddBool("headlessZero", mApp->mHeadlessZeroHealth);
 	AddBool("projDamage", mApp->mShowProjectileDamage);
 	AddBool("damageText", mApp->mShowDamageText);
 	AddBool("cooldown", mApp->mShowCooldown);
@@ -790,6 +794,10 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingAutoSun.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "bars", aValue))
 			mPendingHealthBars.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "shield", aValue))
+			mPendingShieldBars.store(aValue ? 1 : 0);
+		if (FindIntParam(aQuery, "headless", aValue))
+			mPendingHeadlessZero.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "proj", aValue))
 			mPendingProjDamage.store(aValue ? 1 : 0);
 		if (FindIntParam(aQuery, "dmgtext", aValue))
@@ -863,6 +871,8 @@ std::string WebControlServer::BuildStateJson() const
 	aJson += ",\"hasBoard\":" + std::string(mState.mHasBoard.load() ? "true" : "false");
 	aJson += ",\"autoSun\":" + std::string(mAutoCollectSun.load() ? "true" : "false");
 	aJson += ",\"healthBars\":" + std::string(mShowHealthBars.load() ? "true" : "false");
+	aJson += ",\"shieldBars\":" + std::string(mShowShieldBars.load() ? "true" : "false");
+	aJson += ",\"headlessZero\":" + std::string(mHeadlessZeroHealth.load() ? "true" : "false");
 	aJson += ",\"speed\":" + std::to_string(mGameSpeed.load());
 	aJson += ",\"projDamage\":" + std::string(mShowProjectileDamage.load() ? "true" : "false");
 	aJson += ",\"damageText\":" + std::string(mShowDamageText.load() ? "true" : "false");
@@ -1103,6 +1113,10 @@ kbd{
   <h2>辅助显示</h2>
   <label class="row"><span class="label">显示血条与数值</span>
     <span class="switch"><input type="checkbox" id="bars"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">标出护盾与头盔</span>
+    <span class="switch"><input type="checkbox" id="shield"><span class="slider"></span></span></label>
+  <label class="row"><span class="label">掉头即视为死亡</span>
+    <span class="switch"><input type="checkbox" id="headless"><span class="slider"></span></span></label>
   <label class="row"><span class="label">子弹伤害值</span>
     <span class="switch"><input type="checkbox" id="proj"><span class="slider"></span></span></label>
   <label class="row"><span class="label">伤害飘字</span>
@@ -1227,13 +1241,15 @@ kbd{
 const $ = id => document.getElementById(id);
 const SCENES = {0:'加载中',1:'主菜单',2:'关卡开场',3:'游戏中',4:'僵尸胜利',5:'结算',6:'制作人员',7:'挑战'};
 const TOGGLES = [
-  ['auto','auto'], ['bars','bars'], ['proj','proj'], ['dmgtext','dmgtext'],
+  ['auto','auto'], ['bars','bars'], ['shield','shield'], ['headless','headless'],
+  ['proj','proj'], ['dmgtext','dmgtext'],
   ['cooldown','cooldown'], ['infsun','infsun'], ['nocd','nocd'], ['freeplant','freeplant'],
   ['god','god'], ['pausespawn','pausespawn'], ['plantcd','plantcd'], ['wavepred','wavepred'],
   ['names','names'], ['zspeed','zspeed'], ['autocoin','autocoin'], ['stats','stats'],
 ];
 const STATE_KEYS = {
-  bars:'healthBars', proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
+  bars:'healthBars', shield:'shieldBars', headless:'headlessZero',
+  proj:'projDamage', dmgtext:'damageText', cooldown:'cooldown',
   infsun:'infiniteSun', nocd:'noCooldown', freeplant:'freePlanting', god:'godMode',
   pausespawn:'pauseSpawning', plantcd:'plantCountdown', wavepred:'wavePrediction',
   auto:'autoSun', names:'unitNames', zspeed:'zombieSpeed', autocoin:'autoCoins',
@@ -1609,6 +1625,20 @@ void WebControlServer::PollCommands()
 		mShowHealthBars.store(mApp->mShowHealthBars);
 	}
 
+	int aShield = mPendingShieldBars.exchange(-1);
+	if (aShield >= 0 && mApp)
+	{
+		mApp->mShowShieldBars = (aShield != 0);
+		mShowShieldBars.store(mApp->mShowShieldBars);
+	}
+
+	int aHeadless = mPendingHeadlessZero.exchange(-1);
+	if (aHeadless >= 0 && mApp)
+	{
+		mApp->mHeadlessZeroHealth = (aHeadless != 0);
+		mHeadlessZeroHealth.store(mApp->mHeadlessZeroHealth);
+	}
+
 	int aProj = mPendingProjDamage.exchange(-1);
 	if (aProj >= 0 && mApp)
 	{
@@ -1757,6 +1787,10 @@ void WebControlServer::PollCommands()
 			mAutoCollectSun.store(mApp->mAutoCollectSun);
 		if (mShowHealthBars.load() != mApp->mShowHealthBars)
 			mShowHealthBars.store(mApp->mShowHealthBars);
+		if (mShowShieldBars.load() != mApp->mShowShieldBars)
+			mShowShieldBars.store(mApp->mShowShieldBars);
+		if (mHeadlessZeroHealth.load() != mApp->mHeadlessZeroHealth)
+			mHeadlessZeroHealth.store(mApp->mHeadlessZeroHealth);
 		if (mGameSpeed.load() != mApp->mGameSpeed)
 			mGameSpeed.store(mApp->mGameSpeed);
 		if (mShowProjectileDamage.load() != mApp->mShowProjectileDamage)

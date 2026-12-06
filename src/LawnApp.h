@@ -98,6 +98,8 @@ public:
 	// --- 玩家辅助功能（无需 -cheat / PVZP_DEBUG） ---
 	bool							mAutoCollectSun;		// 自动捡阳光
 	bool							mShowHealthBars;		// 显示僵尸/植物血条
+	bool							mShowShieldBars;		// 血条上标出护盾/头盔分层线
+	bool							mHeadlessZeroHealth;	// 掉头即视为死亡：血量归零且不再渲染
 	int								mGameSpeed;				// 倍速，1-32
 	bool							mShowProjectileDamage;	// 显示飞行中子弹的伤害
 	bool							mShowDamageText;		// 子弹命中时飘出伤害数字

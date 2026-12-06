@@ -157,6 +157,8 @@ LawnApp::LawnApp()
 	mEasyPlantingCheat = false;
 	mAutoCollectSun = false;
 	mShowHealthBars = false;
+	mShowShieldBars = false;
+	mHeadlessZeroHealth = false;	// 默认遵循原版：掉头后僵尸仍可继续行动
 	mGameSpeed = 1;
 	mShowProjectileDamage = false;
 	mShowDamageText = false;
