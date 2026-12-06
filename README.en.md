@@ -205,6 +205,25 @@ Everything is additive on top of [wszqkzqk/PvZ-Portable](https://github.com/wszq
 
 You need `main.pak` and the `properties/` folder from a legally purchased *Plants vs. Zombies: Game of the Year Edition* (unpacked resources may replace `main.pak`).
 
+> **Common pitfall: `properties/` may be packed inside `main.pak`**
+>
+> Some localized or repackaged builds ship **only `main.pak`** in the game directory — there is no `properties/` folder on disk because it is sealed inside the pak. The game checks that both `main.pak` and a `properties/` directory exist next to the executable, so it will report that the game resources are missing.
+>
+> In that case you must unpack `main.pak` and extract `properties/` next to it. We recommend [pvz-pak-tool](https://github.com/YuleBest/pvz-pak-tool) (written in Go; supports unpacking, packing, an interactive browser and file search):
+>
+> ```bash
+> # Install (requires Go 1.24+)
+> git clone https://github.com/YuleBest/pvz-pak-tool.git
+> cd pvz-pak-tool && go build -o pkt ./cmd/pkt
+>
+> # Unpack main.pak into a directory
+> ./pkt /path/to/main.pak -o extracted/
+> ```
+>
+> Then copy `extracted/properties/` next to `main.pak`. You can also run `./pkt main.pak` for the interactive mode and `ls` first to confirm where `properties/` sits inside the archive.
+>
+> Note that `main.pak` uses PopCap's pak format (file contents are XOR `0xF7` obfuscated), so ordinary archive tools cannot open it.
+
 This project targets **GOTY 1.2.0.1073 (English, PopCap standalone)** and is tested against it.
 
 Other official versions — **Steam GOTY 1.2.0.1096** and non-English GOTY builds (`1.2.0.1093` DE/ES/FR/IT, or the `1.1.0.1056` Chinese build based on 1.2.0.1073) — are fully playable with identical mechanics. Because those versions renamed a few XML string keys, you may see minor UI text differences unless you generate a compatibility override:

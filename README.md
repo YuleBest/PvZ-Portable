@@ -205,6 +205,25 @@
 
 你需要合法购买的《植物大战僵尸：年度版》中的 `main.pak` 和 `properties/` 文件夹（也可以用解包后的资源文件替代 `main.pak`）。
 
+> **常见坑：`properties/` 可能被打包在 `main.pak` 里面**
+>
+> 有些汉化版或重打包版的游戏目录里**只有 `main.pak` 一个文件**，`properties/` 目录并不存在于文件系统中——它被封在 pak 包内部了。游戏启动时会检查可执行文件同目录下同时存在 `main.pak` 和 `properties/` 目录，缺一个就会报「未找到游戏资源」。
+>
+> 这种情况下需要先解包 `main.pak`，把里面的 `properties/` 提取出来放到 `main.pak` 旁边。推荐使用 [pvz-pak-tool](https://github.com/YuleBest/pvz-pak-tool)（Go 编写，支持解包、打包、交互式浏览和文件搜索）：
+>
+> ```bash
+> # 安装（需要 Go 1.24+）
+> git clone https://github.com/YuleBest/pvz-pak-tool.git
+> cd pvz-pak-tool && go build -o pkt ./cmd/pkt
+>
+> # 解包 main.pak 到指定目录
+> ./pkt /path/to/main.pak -o extracted/
+> ```
+>
+> 解包后把 `extracted/properties/` 复制到 `main.pak` 所在目录即可。也可以用 `./pkt main.pak` 进入交互式模式，先 `ls` 看包内结构确认 `properties/` 的位置。
+>
+> 注意 `main.pak` 是 PopCap 的 pak 格式（文件内容经 XOR `0xF7` 混淆），普通的压缩工具无法打开。
+
 本项目主要针对 **年度版 1.2.0.1073（英文，PopCap 独立发行版）** 设计和测试，推荐使用这个版本。
 
 其他官方版本，包括 **Steam 年度版 1.2.0.1096** 和**非英文年度版**（`1.2.0.1093` 德/西/法/意，或基于 1.2.0.1073 的 `1.1.0.1056` 中文版）也完全可玩，玩法机制完全相同。由于这些版本重命名了少量 XML 字符串键，你可能会注意到轻微的界面文字差异，除非生成兼容覆盖文件：
