@@ -821,9 +821,10 @@ void WebControlServer::HandleClient(int theSocketFd)
 			mPendingWinLevel.store(1);
 		if (FindIntParam(aQuery, "clear", aValue) && aValue)
 			mPendingClearZombies.store(1);
-		// 加金币：金额可指定，上限与游戏一致（PlayerInfo::AddCoins clamp 到 99999）
+		// 加金币：传入的是界面显示金额，单位是美元。
+		// 内部 mCoins 上限 99999（十分之一美元），对应界面 $999,990
 		if (FindIntParam(aQuery, "addcoins", aValue) && aValue > 0)
-			mPendingAddCoins.store(std::min(aValue, 99999));
+			mPendingAddCoins.store(std::min(aValue, 999990));
 		if (FindIntParam(aQuery, "cleargraves", aValue) && aValue)
 			mPendingClearGraves.store(1);
 		if (FindIntParam(aQuery, "stats", aValue))
@@ -1084,7 +1085,7 @@ kbd{
   <div class="stat"><span class="k">波次</span><span class="v" id="wave">-</span></div>
   <div class="stat"><span class="k">僵尸</span><span class="v" id="zombies">-</span></div>
   <div class="stat"><span class="k">植物</span><span class="v" id="plants">-</span></div>
-  <div class="stat"><span class="k">金币</span><span class="v" id="coins">-</span></div>
+  <div class="stat"><span class="k">金额</span><span class="v" id="coins">-</span></div>
   <div class="stat wide"><span class="k">状态</span><span class="v" id="scene">-</span></div>
 </section>
 
@@ -1153,12 +1154,12 @@ kbd{
 <section class="group">
   <h2>立即动作</h2>
   <div class="actions">
-    <button class="btn" id="btnCoins" type="button">+1000 金币</button>
+    <button class="btn" id="btnCoins" type="button">+$1000 金额</button>
     <button class="btn" id="btnClear" type="button">清场</button>
     <button class="btn" id="btnGraves" type="button">清墓碑</button>
     <button class="btn danger" id="btnWin" type="button">直接通关</button>
   </div>
-  <p class="hint">加金币一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
+  <p class="hint">加金额一次性增加、不锁定；清场会杀死当前所有僵尸；清墓碑会移除所有墓碑与弹坑；直接通关会立即结束本关。后三者会弹窗确认。</p>
 </section>
 
 <section class="group">
@@ -1711,7 +1712,8 @@ void WebControlServer::PollCommands()
 				aOk = mApp->mBoard->AddPlayerCoins(aAddCoins);
 			else
 			{
-				mApp->mPlayerInfo->AddCoins(aAddCoins);
+				// 与 Board::AddPlayerCoins 保持一致：mCoins 是十分之一美元
+				mApp->mPlayerInfo->AddCoins(aAddCoins / 10);
 				aOk = true;
 			}
 		}
@@ -1800,8 +1802,9 @@ void WebControlServer::PublishState()
 	mState.mGameMode.store(static_cast<int>(mApp->mGameMode));
 	mState.mGameScene.store(static_cast<int>(mApp->mGameScene));
 
-	// 玩家金币在主菜单也要显示（mPlayerInfo 选档前可能为空）
-	mPlayerCoins.store(mApp->mPlayerInfo ? mApp->mPlayerInfo->mCoins : 0);
+	// 玩家金额在主菜单也要显示（mPlayerInfo 选档前可能为空）
+	// mCoins 是十分之一美元的内部单位，这里换算成界面显示的金额
+	mPlayerCoins.store(mApp->mPlayerInfo ? mApp->mPlayerInfo->mCoins * 10 : 0);
 
 	Board* aBoard = mApp->mBoard;
 	mState.mHasBoard.store(aBoard != nullptr);

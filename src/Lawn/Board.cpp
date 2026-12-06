@@ -8080,8 +8080,10 @@ bool Board::AddPlayerCoins(int theAmount)
 	if (!mApp->mPlayerInfo || theAmount == 0)
 		return false;
 
-	mApp->mPlayerInfo->AddCoins(theAmount);	// 内部 clamp 到 0..99999
-	ShowCoinBank();							// 刷新关卡内金币栏显示
+	// mCoins 的单位是「十分之一美元」，界面显示时会乘 10
+	// （见 LawnApp::GetMoneyString），所以把传入的显示金额换算成内部单位
+	mApp->mPlayerInfo->AddCoins(theAmount / 10);	// 内部 clamp 到 0..99999
+	ShowCoinBank();								// 刷新关卡内金币栏显示
 	return true;
 }
 

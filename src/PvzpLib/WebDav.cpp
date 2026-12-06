@@ -538,5 +538,6 @@ std::string WebDavSync::DescribeSaveFile(const std::string& theData)
 	if (aVersion == 0 || aVersion > 100)
 		return "存档格式不识别";
 
-	return std::format("关卡 {} · 金币 {} · 通关 {} 次", aLevel, aCoins, aFinished);
+	// mCoins 的单位是「十分之一美元」，界面显示时会乘 10（见 LawnApp::GetMoneyString）
+	return std::format("关卡 {} · 金额 ${} · 通关 {} 次", aLevel, aCoins * 10, aFinished);
 }
