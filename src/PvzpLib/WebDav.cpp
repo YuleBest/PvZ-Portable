@@ -196,8 +196,15 @@ namespace
 	// 同步一个文件：本地新则上传，云端新则拉取
 	enum class SyncAction { Upload, Download, Skip };
 
-	SyncAction DecideSync(const WebDavEntry* theLocal, const WebDavEntry* theRemote)
+	SyncAction DecideSync(const WebDavEntry* theLocal, const WebDavEntry* theRemote,
+		SyncDirection theDirection)
 	{
+		// 强制方向：不管时间戳，本地有就上传 / 云端有就下载
+		if (theDirection == SyncDirection::Upload)
+			return theLocal ? SyncAction::Upload : SyncAction::Skip;
+		if (theDirection == SyncDirection::Download)
+			return theRemote ? SyncAction::Download : SyncAction::Skip;
+
 		if (theLocal && !theRemote)
 			return SyncAction::Upload;
 		if (!theLocal && theRemote)
@@ -387,7 +394,7 @@ bool WebDavSync::Download(const WebDavConfig& theConfig, const std::string& theR
 
 bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocalDir,
 	const std::vector<std::string>& theExtraFiles, WebDavSyncResult& theResult,
-	std::string& theError)
+	std::string& theError, SyncDirection theDirection)
 {
 	std::vector<WebDavEntry> aRemote;
 	if (!ListRemote(theConfig, theConfig.mRemoteDir, aRemote, theError))
@@ -421,7 +428,7 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 		const WebDavEntry* aLocal = (aLocalItr == aLocalMap.end()) ? nullptr : &aLocalItr->second;
 		const WebDavEntry* aRemotePtr = (aRemoteItr == aRemoteMap.end()) ? nullptr : &aRemoteItr->second;
 
-		SyncAction anAction = DecideSync(aLocal, aRemotePtr);
+		SyncAction anAction = DecideSync(aLocal, aRemotePtr, theDirection);
 		std::string anActionText;
 
 		if (anAction == SyncAction::Upload)
@@ -453,7 +460,8 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 			{
 				// 云端时间变成上传时刻，本地也跟到当前时间，避免下次误判
 				SetLocalMTime(aLocalPath, static_cast<long long>(time(nullptr)));
-				theResult.mLog.push_back(aName + " 已上传（本地较新）");
+				theResult.mLog.push_back(aName + (theDirection == SyncDirection::Upload
+					? " 已上传" : " 已上传（本地较新）"));
 				theResult.mUploaded++;
 			}
 			else
@@ -489,7 +497,8 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 				// 本地 mtime 对齐云端时间，否则下次会误判为本地较新而回传
 				if (aRemotePtr && aRemotePtr->mModified > 0)
 					SetLocalMTime(aTargetPath, aRemotePtr->mModified);
-				theResult.mLog.push_back(aName + " 已下载（云端较新）");
+				theResult.mLog.push_back(aName + (theDirection == SyncDirection::Download
+					? " 已下载" : " 已下载（云端较新）"));
 				theResult.mDownloaded++;
 			}
 			else
@@ -500,7 +509,9 @@ bool WebDavSync::Sync(const WebDavConfig& theConfig, const std::string& theLocal
 		}
 		else
 		{
-			theResult.mLog.push_back(aName + " 无变化，跳过");
+			theResult.mLog.push_back(aName + (theDirection == SyncDirection::Auto
+				? " 无变化，跳过"
+				: (theDirection == SyncDirection::Upload ? " 本地不存在，跳过" : " 云端不存在，跳过")));
 			theResult.mSkipped++;
 		}
 	}

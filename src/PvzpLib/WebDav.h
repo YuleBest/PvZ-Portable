@@ -12,6 +12,14 @@
 #include <string>
 #include <vector>
 
+// 同步方向：自动按时间戳判断，或强制单向
+enum class SyncDirection
+{
+	Auto,		// 本地新则上传，云端新则下载
+	Upload,		// 强制把本地文件全部上传
+	Download	// 强制把云端文件全部下载
+};
+
 struct WebDavConfig
 {
 	std::string		mUrl;			// 例如 https://webdav.example.com
@@ -59,7 +67,8 @@ public:
 						const std::string& theLocalDir,
 						const std::vector<std::string>& theExtraFiles,
 						WebDavSyncResult& theResult,
-						std::string& theError);
+						std::string& theError,
+						SyncDirection theDirection = SyncDirection::Auto);
 
 	// 从 user1.dat 内容解析存档摘要（关卡、金币、通关次数）
 	static std::string	DescribeSaveFile(const std::string& theData);

@@ -379,7 +379,7 @@ void WebControlServer::SaveConfig()
 	}
 }
 
-bool WebControlServer::StartSync()
+bool WebControlServer::StartSync(SyncDirection theDirection)
 {
 	if (mSyncBusy.load())
 		return false;
@@ -390,7 +390,7 @@ bool WebControlServer::StartSync()
 	if (mApp->mBoard && mApp->mGameScene == GameScenes::SCENE_PLAYING)
 	{
 		std::lock_guard<std::mutex> aLock(mSyncMutex);
-		mSyncError = "请先退出关卡再同步存档";
+		mSyncError = "请先退出关卡再上传或下载存档";
 		mSyncStatus.store(static_cast<int>(AiStatus::ERROR));
 		return false;
 	}
@@ -400,6 +400,8 @@ bool WebControlServer::StartSync()
 		mSyncResult.clear();
 		mSyncError.clear();
 	}
+	// 方向在启动时记录，工作线程据此执行
+	mSyncDirection.store(static_cast<int>(theDirection));
 	mSyncBusy.store(true);
 	mSyncStatus.store(1);	// running
 
@@ -445,7 +447,8 @@ void WebControlServer::SyncWorkerLoop()
 
 		WebDavSyncResult aResult;
 		std::string anError;
-		bool aOk = WebDavSync::Sync(aConfig, aUserDataDir, aExtra, aResult, anError);
+		SyncDirection aDirection = static_cast<SyncDirection>(mSyncDirection.load());
+		bool aOk = WebDavSync::Sync(aConfig, aUserDataDir, aExtra, aResult, anError, aDirection);
 
 		std::string aSummary;
 		if (aOk)
@@ -744,9 +747,11 @@ void WebControlServer::HandleClient(int theSocketFd)
 		aJson += "}";
 		aResponse = BuildResponse(200, "OK", "application/json; charset=utf-8", aJson);
 	}
-	else if (aPath == "/api/webdav/sync")
+	else if (aPath == "/api/webdav/upload" || aPath == "/api/webdav/download")
 	{
-		bool aOk = StartSync();
+		SyncDirection aDirection = (aPath == "/api/webdav/upload")
+			? SyncDirection::Upload : SyncDirection::Download;
+		bool aOk = StartSync(aDirection);
 		if (!aOk)
 		{
 			std::lock_guard<std::mutex> aLock(mSyncMutex);
@@ -1226,7 +1231,7 @@ kbd{
 </section>
 
 <section class="group">
-  <h2>存档同步（WebDAV）</h2>
+  <h2>存档上传与下载（WebDAV）</h2>
   <div style="padding:10px 12px 12px">
     <div class="field">
       <label for="wdUrl">WebDAV 地址</label>
@@ -1241,10 +1246,13 @@ kbd{
       <input type="password" id="wdPass" autocomplete="off">
     </div>
     <label class="row" style="padding:0;min-height:42px">
-      <span class="label">同时同步作弊器配置</span>
+      <span class="label">包含作弊器配置（cheats.cfg）</span>
       <span class="switch"><input type="checkbox" id="wdCheats"><span class="slider"></span></span>
     </label>
-    <button class="btn" id="btnSync" type="button" style="width:100%;margin-top:6px">同步存档</button>
+    <div class="actions" style="margin-top:6px">
+      <button class="btn" id="btnUpload" type="button">上传到云端</button>
+      <button class="btn" id="btnDownload" type="button">从云端下载</button>
+    </div>
     <div class="wd-status" id="wdStatus"></div>
     <div class="wd-log" id="wdLog" hidden></div>
   </div>
@@ -1507,6 +1515,7 @@ AI_FIELDS.forEach(id => $(id).addEventListener('change', saveAiConfig));
 
 // ---- WebDAV 存档同步 ----
 let syncPolling = false;
+let syncLabel = '同步';
 const WD_FIELDS = ['wdUrl', 'wdUser', 'wdPass'];
 
 function setWdStatus(text, cls){
@@ -1550,18 +1559,21 @@ async function refreshWdStatus(){
   } catch(e) {}
 }
 
-async function doSync(){
+// dir: 'upload' 或 'download'
+async function doSync(dir){
   await saveWdConfig();
   $('wdLog').hidden = true;
   $('wdLog').textContent = '';
-  setWdStatus('正在同步…', 'run');
+  const label = dir === 'upload' ? '上传' : '下载';
+  syncLabel = label;
+  setWdStatus('正在' + label + '…', 'run');
   try {
-    const r = await fetch('/api/webdav/sync', {method: 'POST'});
+    const r = await fetch('/api/webdav/' + dir, {method: 'POST'});
     const d = await r.json();
-    if (!d.ok) { setWdStatus(d.error || '同步失败', 'err'); return; }
+    if (!d.ok) { setWdStatus(d.error || label + '失败', 'err'); return; }
     syncPolling = true;
   } catch(e) {
-    setWdStatus('同步请求失败：' + e.message, 'err');
+    setWdStatus(label + '请求失败：' + e.message, 'err');
   }
 }
 
@@ -1569,24 +1581,29 @@ async function syncPoll(){
   if (!syncPolling) return;
   try {
     const d = await (await fetch('/api/webdav/syncstate')).json();
-    if (d.status === 'running') { setWdStatus('同步中…', 'run'); return; }
+    if (d.status === 'running') { setWdStatus(syncLabel + '中…', 'run'); return; }
     syncPolling = false;
     if (d.status === 'done') {
-      setWdStatus('同步完成', 'ok');
+      setWdStatus(syncLabel + '完成', 'ok');
       if (d.result) {
         $('wdLog').textContent = d.result;
         $('wdLog').hidden = false;
       }
       refreshWdStatus();
     } else if (d.status === 'error') {
-      setWdStatus(d.error || '同步失败', 'err');
+      setWdStatus(d.error || syncLabel + '失败', 'err');
     }
   } catch(e) {
     syncPolling = false;
   }
 }
 
-$('btnSync').addEventListener('click', doSync);
+$('btnUpload').addEventListener('click', () => {
+  if (confirm('上传：用本地存档覆盖云端？')) doSync('upload');
+});
+$('btnDownload').addEventListener('click', () => {
+  if (confirm('下载：用云端存档覆盖本地？本机进度会被替换。')) doSync('download');
+});
 WD_FIELDS.forEach(id => $(id).addEventListener('change', saveWdConfig));
 $('wdCheats').addEventListener('change', saveWdConfig);
 

@@ -67,7 +67,7 @@ public:
 	std::string			BuildConfigText();
 
 	// WebDAV：启动同步（工作线程）与等待结束（Stop 时用）
-	bool				StartSync();
+	bool				StartSync(SyncDirection theDirection = SyncDirection::Auto);
 	void				SyncWorkerLoop();
 	void				StopSync();
 
@@ -157,6 +157,7 @@ private:
 	// WebDAV 同步（独立工作线程，避免阻塞网页服务）
 	WebDavConfig			mWebDav;
 	std::thread				mSyncThread;
+	std::atomic<int>		mSyncDirection{0};	// 0 自动，1 强制上传，2 强制下载
 	std::atomic<bool>		mSyncStopRequested{false};
 	std::atomic<bool>		mSyncBusy{false};
 	std::atomic<int>		mSyncStatus{0};		// 0 idle / 1 running / 2 done / 3 error
