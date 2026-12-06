@@ -22,7 +22,7 @@
 |---|---|
 | 仓库 | `YuleBest/PvZ-Portable-Cheat`（已脱离 fork 网络，2026-12） |
 | 上游 | [wszqkzqk/PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable)，分叉基点 `156f8ba` |
-| 当前版本 | `0.3.0-cheat.4` |
+| 当前版本 | `0.3.0-cheat.5` |
 | 版本号规则 | `0.3.0-cheat.N`（旧规则 `0.3.0-fork.N` 已停用） |
 | 许可证 | LGPL-3.0-or-later（与上游一致） |
 
@@ -34,8 +34,7 @@
 | `0.3.0-fork.2` | 面板改为默认开启（安卓无法传参）、AI 推荐阵容、WebDAV 存档同步、配置持久化、静态链接 OpenSSL |
 | `0.3.0-fork.3` | 安卓 TLS 修复、蘑菇可用性按咖啡豆判定、AI 提示词槽位修复、槽位缓存修复、本局累计伤害 |
 | `0.3.0-cheat.4` | 商店购买植物的阵容识别修复、仓库更名、文档重写、Release 自动生成中文日志、CI 平时只跑 Android+Linux |
-
-**尚未发版**的改动（已在 main）：加金额的 10 倍单位修复、文档拆分（AGENTS/PROJECT/DEVELOPMENT）。
+| `0.3.0-cheat.5` | 加金额的 10 倍单位修复、文档拆分（AGENTS/PROJECT/DEVELOPMENT）、启用 GitHub Pages 并删除 AUR 流程、阳光菇双计时并排显示、首行僵尸血条 clamp、弹坑与迷雾倒计时、护盾分层显示开关、掉头即死开关 |
 
 ---
 

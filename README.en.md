@@ -45,7 +45,7 @@ The panel has six groups, plus AI recommendation and save sync:
 | Group | Contents |
 | :--- | :--- |
 | **This level** | Level info, available plants (sun cost / theoretical DPS), zombie lineup (count / HP / speed) |
-| **Overlays** | Health bars with numbers, projectile damage, damage pop-ups, plant countdowns, wave prediction, unit names, zombie speed, DPS / total damage / sun efficiency |
+| **Overlays** | Health bars with numbers, mark shield & helmet, headless = dead, projectile damage, damage pop-ups, plant countdowns, crater & fog countdowns, wave prediction, unit names, zombie speed, DPS / total damage / sun efficiency |
 | **Resources & planting** | Auto-collect sun, auto-collect coins, infinite sun, free planting, no planting cooldown, cooldown display |
 | **Combat** | Plant god mode, pause spawning, game speed (1–32x) |
 | **Immediate actions** | +1000 coins, clear zombies, clear graves, win level now |
@@ -78,8 +78,12 @@ Settings (toggles, speed, AI and WebDAV credentials) are saved to `cheats.cfg` i
 **Overlays**
 
 - **Health bars:** zombie HP is summed as body + helmet + shield. The boss HP is already shown by the game's top progress bar, so it is not drawn twice.
+- **Mark shield & helmet** (toggle, off by default): zombie HP actually lives in four pools (body / helmet / shield / flying), and by default only the total is shown. With this on, the right part of the bar is split off in cyan for the shield, with a white divider line, and the numbers read side by side as `270/270 +370` so the remaining shield is obvious.
+- **Headless = dead** (toggle, off by default): in the original game a zombie loses its head when body HP drops below 1/3, but it does **not necessarily die right away** — earlier in a level the headless zombie keeps walking with its remaining HP, and the bar drains from 1/3 down to 0 before it finally falls. With this on, losing the head immediately plays the death animation and the bar is no longer drawn.
 - **Damage pop-ups:** these show damage **actually dealt** (total HP before minus after), not the nominal projectile damage, so shield and helmet absorption are included.
 - **Plant countdowns:** `mStateCountdown` is shared between several plants, so the display branches on plant type and state rather than reading the field alone.
+- **Crater countdown:** craters left by Doom-shroom disappear after 180 seconds; the countdown is drawn on the crater's tile.
+- **Fog countdown:** after Blover blows the fog away it returns in 40 seconds. The countdown sits just inside the fog area on the right, blue while the fog is still gone and orange while it is rolling back in.
 - **Wave prediction:** zombie **types** are fixed at level initialization and can be predicted exactly. The **row** is drawn from the global RNG at spawn time and cannot be known in advance, so only types and counts are shown.
 - **Zombie speed:** unit is tiles/s, computed as `|mVelX| × 1.25` (1 tile = 80 px, 1 tick = 10 ms). Newspaper zombie sprinting and bobsled deceleration are reflected automatically; eating or immobilized shows 0, frozen multiplies by 0.4.
 - **DPS and total damage:** DPS uses a 500-tick (5 game seconds) sliding window over game time rather than wall time, so values stay comparable at 32x. "Damage N" is the cumulative damage for the current level and is not saved. Sun efficiency is shown per minute.

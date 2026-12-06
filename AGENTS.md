@@ -163,6 +163,31 @@ HTTP 线程**只读写 `std::atomic`**，不跨线程触碰游戏对象；所有
 
 新增命令的流程：`mPending*`（atomic）← HTTP 线程写入 → 主线程 `exchange` 取走并执行。
 
+**新增一个开关要改的地方**（照 `mShowShieldBars` / `mHeadlessZeroHealth` 这对抄即可）：
+
+1. `LawnApp.h` 加 `bool mXxx` 成员，`LawnApp.cpp` 构造函数里初始化
+2. `WebControl.h` 加 `std::atomic<bool> mXxx{false}` 与 `std::atomic<int> mPendingXxx{-1}`
+3. `WebControl.cpp` 四处：配置读取（`aKey == "xxx"`）、配置写出（`AddBool`）、`/api/set` 参数解析（`FindIntParam`）、`PollCommands` 里 `exchange` 应用到 `mApp`
+4. `WebControl.cpp` 的 `/api/state` 输出、`PublishState` 里的 atomic 反向同步
+5. `WebControl.cpp` 的 HTML（`<label class="row">` + `<input type="checkbox" id="xxx">`）、`TOGGLES` 数组、`STATE_KEYS` 映射
+
+漏掉第 3 步任何一处，开关就是「网页能点但游戏没反应」或「改了不落盘」。
+
+---
+
+## 僵尸血量的四个池
+
+`Zombie` 的血量不是一个数，而是四个独立字段，血条按合计显示：
+
+| 字段 | 含义 | 典型初始值 |
+|---|---|---|
+| `mBodyHealth` | 本体 | 普通 270 |
+| `mHelmHealth` | 头盔 | 路障 370 / 铁桶 1100 / 橄榄球 1400 |
+| `mShieldHealth` | 护盾 | 铁门 1100 / 报纸 500 / 梯子 150 |
+| `mFlyingHealth` | 飞行 | 气球 20 |
+
+**掉头不等于死亡**：`UpdateDamageStates()` 里本体血量低于 `mBodyMaxHealth / 3`（普通僵尸即 90）时掉头，之后是否立刻死取决于 `mBoard->HasLevelAwardDropped()`——关卡前中期掉头后僵尸会带着剩余血量继续走。所以「血条从 60 慢慢降到 0」是原版行为，不是显示 bug。`mHeadlessZeroHealth` 开关让掉头当刻就死。
+
 ---
 
 ## CI 行为
