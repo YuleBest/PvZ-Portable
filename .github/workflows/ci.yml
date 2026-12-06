@@ -923,6 +923,10 @@ jobs:
     permissions:
       contents: write
     steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
     - name: Download All Artifacts
       uses: actions/download-artifact@v4
       with:
@@ -969,11 +973,35 @@ jobs:
         echo "Final files:"
         ls -lh release_files/
 
+    - name: Build release notes
+      run: |
+        TAG="${GITHUB_REF_NAME}"
+        # 上一个 tag（用于 commit 区间与 compare 链接）
+        PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+
+        {
+          # tag 注解的正文（第一行标题由 Release 名称承担）
+          git tag -l --format='%(contents:body)' "${TAG}"
+          echo
+          echo "### 提交记录"
+          echo
+          if [ -n "${PREV}" ]; then
+            git log --no-merges --reverse --pretty='- %s (`%h`)' "${PREV}..${TAG}"
+            echo
+            echo "**完整对比**：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
+          else
+            git log --no-merges --reverse --pretty='- %s (`%h`)' "${TAG}"
+          fi
+        } > release_notes.md
+
+        echo "===== release_notes.md ====="
+        cat release_notes.md
+
     - name: Create Release
       uses: softprops/action-gh-release@v2
       with:
         files: release_files/*
-        generate_release_notes: true
+        body_path: release_notes.md
         draft: false
         prerelease: false
 
