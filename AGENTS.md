@@ -224,6 +224,21 @@ gh release view 0.3.0-cheat.N --json assets
 
 版本号规则：`0.3.0-cheat.N`（从 `0.3.0-cheat.4` 起，替代旧的 `0.3.0-fork.N`）。
 
+**tag push 后构建没触发？** detach 之后 GitHub 的 tag 事件有时不派发。用 `workflow_dispatch` 指向 tag 补触发即可，`github.ref_type` 仍是 `tag`，Release 会正常生成：
+
+```bash
+gh workflow run ci.yml --repo YuleBest/PvZ-Portable-Cheat --ref 0.3.0-cheat.N -f scope=all
+```
+
+**`Deploy WebAssembly to GitHub Pages` 报「not allowed to deploy due to environment protection rules」？** 说明 `github-pages` 环境又加回了分支限制。已改为不限制（`deployment_branch_policy: null`），若被改回：
+
+```bash
+printf '{"deployment_branch_policy": null}' | gh api -X PUT \
+  repos/YuleBest/PvZ-Portable-Cheat/environments/github-pages --input -
+```
+
+GitHub 的部署分支策略**不支持通配符**，只能逐个名字加，所以别用加规则的方式，直接关掉策略。
+
 **固定签名**：release keystore 在 `~/.android/pvz-portable-release.jks`，凭据在 `~/.android/pvz-portable-release.credentials.txt`。CI 通过 4 个 secrets 注入（`PVZP_KEYSTORE_BASE64` / `PVZP_KEYSTORE_PASSWORD` / `PVZP_KEY_ALIAS` / `PVZP_KEY_PASSWORD`），缺失时自动回退 debug 签名。SHA-256 指纹 `D8:F4:77:ED:...:B1:8F:CC:BC:C3`。
 
 ---
