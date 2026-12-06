@@ -459,6 +459,30 @@ void WebControlServer::SyncWorkerLoop()
 				aSummary += "\n" + aLine;
 		}
 
+		// 下载覆盖了磁盘上的 user1.dat，但内存里的 mPlayerInfo 还是旧数据。
+		// 退出时 WriteCurrentUserConfig() 会把内存写回磁盘，把刚下载的存档覆盖掉，
+		// 所以必须在这里重新读盘。
+		// 只调 LoadDetails()，不碰 ProfileMgr::Load()：后者会重建 profile map，
+		// 使 mPlayerInfo 悬空。LoadDetails() 读不到文件时会 Reset()，所以只在
+		// 确实下载了 user1.dat 时才调
+		if (aOk && aResult.mDownloaded > 0 && mApp && mApp->mPlayerInfo)
+		{
+			bool aUserDownloaded = false;
+			for (const std::string& aLine : aResult.mLog)
+			{
+				if (aLine.starts_with("user1.dat 已下载"))
+				{
+					aUserDownloaded = true;
+					break;
+				}
+			}
+			if (aUserDownloaded)
+			{
+				mApp->mPlayerInfo->LoadDetails();
+				PvzpLogLn("Web: reloaded player info after download");
+			}
+		}
+
 		{
 			std::lock_guard<std::mutex> aLock(mSyncMutex);
 			if (aOk)
