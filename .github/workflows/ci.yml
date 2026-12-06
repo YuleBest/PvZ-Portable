@@ -8,10 +8,13 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
     inputs:
-      linux_only:
-        description: 'Only build the Linux static target (skips all other platforms)'
-        type: boolean
-        default: true
+      scope:
+        description: 'Build scope: android-linux = Android + Linux only, all = every platform'
+        type: choice
+        options:
+          - android-linux
+          - all
+        default: 'android-linux'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,7 +32,7 @@ env:
 jobs:
   build-archlinux:
     name: Build for Arch Linux (x86_64)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -368,7 +371,7 @@ jobs:
 
   build-windows-msys2-ucrt64:
     name: Build for Windows (MSYS2 UCRT64)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -410,7 +413,7 @@ jobs:
 
   build-windows-msvc-x64:
     name: Build for Windows (MSVC x64)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: windows-latest
     env:
       CFLAGS: /GL
@@ -466,7 +469,7 @@ jobs:
   # 32-bit coverage build: catches pointer-size/alignment assumptions.
   build-windows-msvc-x86:
     name: Build for Windows (MSVC x86)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: windows-latest
     env:
       CFLAGS: /GL
@@ -651,7 +654,7 @@ jobs:
 
   build-macos:
     name: Build for macOS (aarch64)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: macos-latest
     steps:
     - uses: actions/checkout@v6
@@ -697,7 +700,6 @@ jobs:
 
   build-android:
     name: Build for Android (arm64-v8a)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -793,7 +795,7 @@ jobs:
 
   build-ios:
     name: Build for iOS (arm64)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: macos-latest
     env:
       IOS_DEPLOY_TARGET: "16.4"
@@ -857,7 +859,7 @@ jobs:
 
   build-wasm:
     name: Build for WebAssembly (Emscripten)
-    if: github.event_name != 'workflow_dispatch' || !inputs.linux_only
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'all')
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6

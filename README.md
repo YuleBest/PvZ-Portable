@@ -160,7 +160,7 @@
 | :--- | :--- |
 | `CMakeLists.txt` | 引入并静态链接 OpenSSL（TLS 需要） |
 | `vcpkg.json` | 增加 `openssl` 依赖 |
-| `.github/workflows/ci.yml` | 源码构建静态 OpenSSL（9 个平台）、ccache、`linux_only` 手动构建开关 |
+| `.github/workflows/ci.yml` | 源码构建静态 OpenSSL（9 个平台）、ccache；平时 push 与手动构建只跑 Android + Linux，打 tag 发版时才跑全平台 |
 | `android/app/src/main/AndroidManifest.xml` | 增加 `INTERNET` 权限（没有它 `socket()` 直接失败） |
 | `README.md` / `README.en.md` | 中文版作为主文档，英文版为对照；上游只有单语文档 |
 

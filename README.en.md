@@ -160,7 +160,7 @@ Everything is additive on top of [wszqkzqk/PvZ-Portable](https://github.com/wszq
 | :--- | :--- |
 | `CMakeLists.txt` | Finds and links OpenSSL (needed for TLS) |
 | `vcpkg.json` | Adds `openssl` |
-| `.github/workflows/ci.yml` | Builds static OpenSSL on all 9 targets, ccache, `linux_only` manual-build switch |
+| `.github/workflows/ci.yml` | Builds static OpenSSL on all 9 targets, ccache; regular pushes and manual runs build Android + Linux only, the full matrix runs on release tags |
 | `android/app/src/main/AndroidManifest.xml` | Adds `INTERNET` permission (without it `socket()` fails outright) |
 | `README.md` / `README.en.md` | Chinese as the primary document, English as the parallel version |
 
